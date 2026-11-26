@@ -1,5 +1,11 @@
 # SPR Enterprise security review package
 
+Update 2026-11-27: review scope now includes implemented MFA, device-bound sessions, protected company key custody, full recovery and the extension's managed portal transport. The original source-only descriptions below are superseded by [ADR-014](../docs/decisions/ADR-014-managed-authenticator-boundary.md) and the [current evidence report](enterprise-completion-run-2026-11-27.md).
+
+Prioritize whether the fresh company-origin authenticator proof, protected operation envelope and trusted extension correctly justify external UP/UV for this logical remote authenticator. Test modified clients, origin substitution, proof replay, operation substitution, concurrent revocation, recovery rollback, server/operator compromise, extension messaging/tab confusion and unsupported providers. Source: `enterprise/src/Spre.Application/{MfaService,DeviceService,ManagedCredentialService,ManagedPolicyService,SessionService}.cs`, API endpoint modules, `RecoveryBundleTool.cs`, and the managed FIDO2 service/content bridge in the browser fork. The container runs locally; Strix remains unconfigured and no independent assessment has occurred. Provider/session limits are explicit in the UI/runbooks.
+
+## Historical review package
+
 Status: prepared for an independent reviewer; no independent review completed. This package contains no account credentials, private keys, or live authentication responses.
 
 ## Assets and scope

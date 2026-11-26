@@ -1,0 +1,5 @@
+# Add only for an isolated backup/restore command; the normal API has no backup mount.
+services:
+  spre:
+    volumes:
+      - ${SPRE_BACKUP_DIRECTORY:?Set an absolute protected backup directory}:/backups

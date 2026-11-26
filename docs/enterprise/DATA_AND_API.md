@@ -1,5 +1,41 @@
 # Data and API contract
 
+## Current v1 contract — 2026-11-27
+
+The API derives identity from opaque bearer sessions, with mandatory MFA in HTTPS staging. No caller-supplied actor or organization ID grants access. There is no cookie/CORS authentication. Request bodies are bounded to 128 KiB; safe JSON errors use 400/401/403/404/409/429 responses. Endpoint source record declarations define the exact DTOs.
+
+| Paths under `/api/v1` | Operations and authority |
+| --- | --- |
+| `/login`, `/first-password-change` | Password/onboarding. A correct password returns only a five-minute MFA/enrollment ticket by default. |
+| `/mfa/enrollment`, `/mfa/complete` | Ticket-bound setup/completion; replay and five-attempt account lockout. Completion returns a session and first recovery-code set. |
+| `/me`, `/me/profile`, `/logout` | Own identity and profile. Current password required for changes; changes end sessions. |
+| `/me/sessions`, `/me/sessions/{id}` | GET up to 100 own active sessions; DELETE one owned session. No tokens/hashes returned. Session view includes bound device ID. |
+| `/me/recovery-codes` | POST current password plus fresh TOTP/recovery factor; replaces all codes and shows ten new codes once. |
+| `/employees`, employee state/role/reset-password/revoke-sessions | Administrator management with current-password protection for sensitive changes. Temporary-password expiry and last-admin protection. |
+| `/employees/{id}/reset-mfa` | Administrator reauthentication; target must be suspended and not an administrator. Revokes factors/devices/sessions, preserves assets and suspension. |
+| `/credentials` | GET scoped page, default/max100; `offset` 0–1,000,000, optional `search` <=320 and `assigneeId`. Employee cannot query another member's vault. Stable RP/account/ID ordering. Metadata includes protected-key existence and deletion eligibility time. |
+| `/credentials/summary` | GET counts from the caller's full visible scope, independent of page. |
+| `/credentials/{id}/access`, state/assignments/transfer | Eligibility and admin lifecycle/assignment controls. Atomic replacement compares `expectedMemberIds`; conflict409. No key export. |
+| `/credentials/{id}/deletion` | POST `action` request/cancel/finalize, current password; alternative-access acknowledgement and final exact label. Seven-day retention, local key deletion only. |
+| `/vaults` | Logical assignment counts; employees see own view, admins see active organization members. |
+| `/audit`, `/me/activity` | Organization admin or own actor/target events. Database-side ordering/paging: offset0–10,000, limit1–100/default100. |
+| `/devices` | Own devices for employees, organization devices for administrators; availability indicates configured HTTPS origin. |
+| `/devices/registration/options`, `/devices/registration/complete` | Password-protected enrollment, expiring session-bound challenge, required native WebAuthn UV, pending approval. |
+| `/devices/{id}/state` | Admin plus password approval/revocation. Syncable authenticators cannot be approved; revoked devices cannot be reactivated. |
+| `/devices/{id}/binding/options`, `/devices/binding/complete` | Own approved authenticator proof binds current MFA session; replay/expiry/wrong-member denial. |
+| `/managed/status` | Authenticated feature status, explicit provider compatibility unverified. |
+| `/managed/permissions`, `/managed/permissions/{id}`, `/managed/rules` | Admin policy lists/edits, password for edits; explicit register/use denials, exact RP/HTTPS origin pairs and company-ownership acknowledgement. |
+| `/managed/candidates` | POST RP/origin, optional allowed descriptors and advisory exact `accountHint`; requires active device-bound session and effective permissions/assignments. Exact lookup precedes100-result bound; oversize fails rather than truncating uniqueness. |
+| `/managed/registration/options`, `/managed/assertion/options` | POST complete validated client data and constrained fields; prepares protected two-minute operation without signing. |
+| `/managed/operations/{id}` | GET own bound details/approval challenge; DELETE cancels pending operation. |
+| `/managed/operations/{id}/complete` | POST fresh company authenticator proof. Transactional authorization/one-use recheck, then public credential response. No raw-hash signing/private-key endpoint. |
+
+Managed operations require explicit `SPRE_ENABLE_MANAGED_CREDENTIALS=true` in HTTPS staging; default disabled. See [ADR-014](../decisions/ADR-014-managed-authenticator-boundary.md) for the unresolved logical remote authenticator UP/UV review and provider limits. Locally active keys do not prove provider registration completion.
+
+Seven EF migrations replace EnsureCreated startup; legacy adoption is explicit and exact-schema checked. Protected key, MFA, pending operation, device and policy tables enforce relational boundaries. Audit timestamps use epoch milliseconds for SQLite ordering. Full recovery locks down access before reconciliation. See [installation/recovery](../../enterprise/deploy/README.md).
+
+## Historical prototype contract (superseded)
+
 Status: local development implementation. The SQLite schema is created with `EnsureCreated`; a reviewed migration path is still needed before persistent or production use.
 
 The loopback API derives the actor from an opaque bearer session. Implemented routes: `POST /api/v1/login`, `POST /api/v1/logout`, `GET /api/v1/me`, `PUT /api/v1/me/profile`, `POST /api/v1/first-password-change`, employee list/create/state/role/reset, credential metadata list/state/assignment, audit list and `/health`. Employee state and role mutations require an administrator. Employee credential lists contain only active, assigned metadata. No route creates a WebAuthn credential, returns key material, signs an assertion or deletes a provider passkey. The dashboard's credential controls operate only on records already present through a future reviewed integration.

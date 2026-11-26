@@ -6,8 +6,10 @@ using Spre.Persistence;
 namespace Spre.Application;
 
 public sealed record EmployeeView(Guid Id, string Username, MemberRole Role, MemberState State, bool MustChangePassword);
+public sealed record CredentialSummary(int TotalCredentials, int ActiveCredentials, int DisabledCredentials, int UnassignedCredentials);
 public sealed record CredentialView(Guid Id, string RelyingPartyId, string AccountLabel,
-    CredentialState State, Guid CreatorId, IReadOnlyList<Guid> AssignedMemberIds);
+    CredentialState State, Guid CreatorId, IReadOnlyList<Guid> AssignedMemberIds, bool HasProtectedKey = false,
+    DateTimeOffset? DeletionAvailableAtUtc = null);
 public sealed record AuditView(Guid Id, Guid ActorId, Guid TargetId, string Action, string Result, DateTimeOffset OccurredAtUtc);
 public sealed record VirtualVaultView(Guid MemberId, string Name, int ActiveCredentialCount);
 
@@ -37,22 +39,46 @@ public sealed class OrganizationManagementService(
         return rows.Select(View).ToArray();
     }
 
-    public async Task<IReadOnlyList<CredentialView>> ListCredentialsAsync(Guid actorId)
+    public async Task<CredentialSummary> CredentialSummaryAsync(Guid actorId)
     {
         var actor = await RequireActiveAsync(actorId);
+        var query = VisibleCredentials(actor);
+        return new CredentialSummary(await query.CountAsync(),
+            await query.CountAsync(c => c.State == (int)CredentialState.Active),
+            await query.CountAsync(c => c.State == (int)CredentialState.Disabled || c.State == (int)CredentialState.Quarantined),
+            await query.CountAsync(c => c.State != (int)CredentialState.Deleted && !database.Assignments.Any(a =>
+                a.OrganizationId == actor.OrganizationId && a.CredentialId == c.Id)));
+    }
+
+    private IQueryable<CredentialRow> VisibleCredentials(MemberRow actor) => database.Credentials.AsNoTracking()
+        .Where(c => c.OrganizationId == actor.OrganizationId &&
+            (actor.Role == (int)MemberRole.Administrator || (c.State == (int)CredentialState.Active && database.Assignments.Any(a =>
+                a.OrganizationId == actor.OrganizationId && a.CredentialId == c.Id && a.MemberId == actor.Id))));
+
+    public async Task<IReadOnlyList<CredentialView>> ListCredentialsAsync(Guid actorId, int offset = 0, int limit = 100,
+        string? search = null, Guid? assigneeId = null)
+    {
+        if (offset is < 0 or > 1000000 || limit is < 1 or > 100 || search?.Length > 320 || search?.Any(char.IsControl) == true)
+            throw new ArgumentException("Invalid credential page.");
+        var actor = await RequireActiveAsync(actorId);
         var isAdmin = actor.Role == (int)MemberRole.Administrator;
-        var credentials = await database.Credentials.AsNoTracking()
-            .Where(c => c.OrganizationId == actor.OrganizationId &&
-                (isAdmin || (c.State == (int)CredentialState.Active && database.Assignments.Any(a =>
-                    a.OrganizationId == actor.OrganizationId && a.CredentialId == c.Id && a.MemberId == actor.Id))))
-            .OrderBy(c => c.RelyingPartyId).ThenBy(c => c.AccountLabel).ToListAsync();
+        if (!isAdmin && assigneeId is not null && assigneeId != actor.Id) throw new UnauthorizedAccessException();
+        var query = VisibleCredentials(actor);
+        if (!string.IsNullOrWhiteSpace(search)) query = query.Where(c => c.AccountLabel.Contains(search) || c.RelyingPartyId.Contains(search));
+        if (assigneeId is not null) query = query.Where(c => database.Assignments.Any(a =>
+            a.OrganizationId == actor.OrganizationId && a.CredentialId == c.Id && a.MemberId == assigneeId));
+        var credentials = await query.OrderBy(c => c.RelyingPartyId).ThenBy(c => c.AccountLabel).ThenBy(c => c.Id)
+            .Skip(offset).Take(limit).ToListAsync();
         var ids = credentials.Select(c => c.Id).ToArray();
         var assignments = await database.Assignments.AsNoTracking()
             .Where(a => a.OrganizationId == actor.OrganizationId && ids.Contains(a.CredentialId))
             .ToListAsync();
+        var protectedIds = await database.ProtectedPasskeys.AsNoTracking().Where(k => k.OrganizationId == actor.OrganizationId && ids.Contains(k.Id))
+            .Select(k => k.Id).ToListAsync();
         return credentials.Select(c => new CredentialView(c.Id, c.RelyingPartyId, c.AccountLabel,
             (CredentialState)c.State, c.CreatorId,
-            isAdmin ? assignments.Where(a => a.CredentialId == c.Id).Select(a => a.MemberId).ToArray() : [actor.Id]))
+            isAdmin ? assignments.Where(a => a.CredentialId == c.Id).Select(a => a.MemberId).ToArray() : [actor.Id], protectedIds.Contains(c.Id),
+            c.DeletionRequestedAtUnixSeconds is { } requestedAt ? DateTimeOffset.FromUnixTimeSeconds(requestedAt).AddDays(7) : null))
             .ToArray();
     }
 
@@ -61,6 +87,8 @@ public sealed class OrganizationManagementService(
         var actor = await database.Members.AsNoTracking().SingleOrDefaultAsync(m => m.Id == actorId &&
             m.State == (int)MemberState.Active && !m.MustChangePassword);
         if (actor is null) return false;
+        if (await database.MemberPermissions.AsNoTracking().AnyAsync(p => p.MemberId == actor.Id &&
+            p.OrganizationId == actor.OrganizationId && !p.CanUse)) return false;
         var activeCredential = await database.Credentials.AsNoTracking().AnyAsync(c =>
             c.Id == credentialId && c.OrganizationId == actor.OrganizationId &&
             c.State == (int)CredentialState.Active);
@@ -146,6 +174,21 @@ public sealed class OrganizationManagementService(
         await sessions.RevokeMemberAsync(target.Id);
         AddAudit(actor, target.Id, "employee.sessions_revoked");
         await database.SaveChangesAsync();
+    }
+
+    public async Task ResetEmployeeMfaAsync(Guid actorId, Guid targetId)
+    {
+        var actor = await RequireAdministratorAsync(actorId);
+        var target = await RequireMemberInOrganizationAsync(actor.OrganizationId, targetId);
+        if (target.State != (int)MemberState.Suspended || target.Role == (int)MemberRole.Administrator)
+            throw new InvalidOperationException("Suspend the employee before resetting MFA. Administrator recovery is separate.");
+        await using var transaction = await database.Database.BeginTransactionAsync();
+        await sessions.RevokeMemberAsync(targetId);
+        await database.RecoveryCodes.Where(c => c.MemberId == targetId).ExecuteDeleteAsync();
+        await database.Mfa.Where(m => m.MemberId == targetId).ExecuteDeleteAsync();
+        await database.Devices.Where(d => d.MemberId == targetId).ExecuteUpdateAsync(setters => setters.SetProperty(d => d.State, 2));
+        AddAudit(actor, targetId, "employee.mfa_reset");
+        await database.SaveChangesAsync(); await transaction.CommitAsync();
     }
 
     public async Task<EmployeeView> ChangeOwnCredentialsAsync(Guid actorId, string currentPassword,
@@ -267,28 +310,76 @@ public sealed class OrganizationManagementService(
         var ids = await database.Assignments.AsNoTracking().Where(a => a.OrganizationId == actor.OrganizationId &&
             a.CredentialId == credentialId).Select(a => a.MemberId).ToArrayAsync();
         return new CredentialView(credential.Id, credential.RelyingPartyId, credential.AccountLabel,
-            (CredentialState)credential.State, credential.CreatorId, ids);
+            (CredentialState)credential.State, credential.CreatorId, ids,
+            await database.ProtectedPasskeys.AnyAsync(k => k.Id == credential.Id && k.OrganizationId == actor.OrganizationId));
     }
 
-    public async Task<IReadOnlyList<AuditView>> ListAuditAsync(Guid actorId)
+    public async Task<IReadOnlyList<AuditView>> ListAuditAsync(Guid actorId, int offset = 0, int limit = 100)
+    {
+        ValidateAuditPage(offset, limit);
+        var actor = await RequireAdministratorAsync(actorId);
+        return await database.Audit.AsNoTracking()
+            .Where(a => a.OrganizationId == actor.OrganizationId)
+            .OrderByDescending(a => a.OccurredAtUtc).ThenByDescending(a => a.Id).Skip(offset).Take(limit)
+            .Select(a => new AuditView(a.Id, a.ActorId, a.TargetId, a.Action, a.Result, a.OccurredAtUtc))
+            .ToArrayAsync();
+    }
+
+    public async Task RequestCredentialDeletionAsync(Guid actorId, Guid credentialId, bool alternativeAccessAcknowledged)
+    {
+        if (!alternativeAccessAcknowledged) throw new ArgumentException("Acknowledge alternative access or intentional account closure.");
+        var actor = await RequireAdministratorAsync(actorId);
+        var credential = await database.Credentials.SingleOrDefaultAsync(c => c.Id == credentialId && c.OrganizationId == actor.OrganizationId)
+            ?? throw new KeyNotFoundException();
+        if (credential.State is not ((int)CredentialState.Disabled or (int)CredentialState.Quarantined))
+            throw new InvalidOperationException("Disable the credential before requesting deletion.");
+        credential.State = (int)CredentialState.PendingDeletion;
+        credential.DeletionRequestedAtUnixSeconds = timeProvider.GetUtcNow().ToUnixTimeSeconds();
+        AddAudit(actor, credentialId, "credential.deletion_request");
+        await database.SaveChangesAsync();
+    }
+    public async Task CancelCredentialDeletionAsync(Guid actorId, Guid credentialId)
     {
         var actor = await RequireAdministratorAsync(actorId);
-        var rows = await database.Audit.AsNoTracking()
-            .Where(a => a.OrganizationId == actor.OrganizationId).ToListAsync();
-        return rows.OrderByDescending(a => a.OccurredAtUtc).Take(100)
-            .Select(a => new AuditView(a.Id, a.ActorId, a.TargetId, a.Action, a.Result, a.OccurredAtUtc))
-            .ToArray();
+        var credential = await database.Credentials.SingleOrDefaultAsync(c => c.Id == credentialId && c.OrganizationId == actor.OrganizationId)
+            ?? throw new KeyNotFoundException();
+        if (credential.State != (int)CredentialState.PendingDeletion) throw new InvalidOperationException("No pending deletion.");
+        credential.State = (int)CredentialState.Disabled; credential.DeletionRequestedAtUnixSeconds = null;
+        AddAudit(actor, credentialId, "credential.deletion_cancel"); await database.SaveChangesAsync();
+    }
+    public async Task FinalizeCredentialDeletionAsync(Guid actorId, Guid credentialId, string confirmationLabel, bool alternativeAccessAcknowledged)
+    {
+        var actor = await RequireAdministratorAsync(actorId);
+        await using var transaction = await database.Database.BeginTransactionAsync();
+        var credential = await database.Credentials.SingleOrDefaultAsync(c => c.Id == credentialId && c.OrganizationId == actor.OrganizationId)
+            ?? throw new KeyNotFoundException();
+        if (credential.State != (int)CredentialState.PendingDeletion || credential.DeletionRequestedAtUnixSeconds is not { } requested ||
+            DateTimeOffset.FromUnixTimeSeconds(requested).AddDays(7) > timeProvider.GetUtcNow())
+            throw new InvalidOperationException("Deletion requires a seven-day retention interval.");
+        if (!alternativeAccessAcknowledged || confirmationLabel != credential.AccountLabel) throw new ArgumentException("Deletion confirmation mismatch.");
+        await database.ProtectedPasskeys.Where(k => k.Id == credentialId && k.OrganizationId == actor.OrganizationId).ExecuteDeleteAsync();
+        await database.Assignments.Where(a => a.CredentialId == credentialId && a.OrganizationId == actor.OrganizationId).ExecuteDeleteAsync();
+        await database.ManagedOperations.Where(o => o.CredentialId == credentialId && !o.Used)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(o => o.Used, true).SetProperty(o => o.ProtectedPayload, ""));
+        credential.State = (int)CredentialState.Deleted;
+        AddAudit(actor, credentialId, "credential.local_key_delete");
+        await database.SaveChangesAsync(); await transaction.CommitAsync();
     }
 
-    public async Task<IReadOnlyList<AuditView>> ListOwnAuditAsync(Guid actorId)
+    public async Task<IReadOnlyList<AuditView>> ListOwnAuditAsync(Guid actorId, int offset = 0, int limit = 100)
     {
+        ValidateAuditPage(offset, limit);
         var actor = await RequireActiveAsync(actorId);
-        var rows = await database.Audit.AsNoTracking().Where(a =>
+        return await database.Audit.AsNoTracking().Where(a =>
             a.OrganizationId == actor.OrganizationId && (a.ActorId == actor.Id || a.TargetId == actor.Id))
-            .ToListAsync();
-        return rows.OrderByDescending(a => a.OccurredAtUtc).Take(100)
+            .OrderByDescending(a => a.OccurredAtUtc).ThenByDescending(a => a.Id).Skip(offset).Take(limit)
             .Select(a => new AuditView(a.Id, a.ActorId, a.TargetId, a.Action, a.Result, a.OccurredAtUtc))
-            .ToArray();
+            .ToArrayAsync();
+    }
+
+    private static void ValidateAuditPage(int offset, int limit)
+    {
+        if (offset is < 0 or > 10000 || limit is < 1 or > 100) throw new ArgumentException("Invalid audit page.");
     }
 
     private async Task<MemberRow> RequireActiveAsync(Guid id) =>

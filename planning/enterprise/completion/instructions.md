@@ -1,0 +1,3 @@
+# Enterprise completion instructions
+
+Continue the owner's authorized implementation without stopping at milestone boundaries. Preserve the default resolver and pinned upstream ancestry. Use the current report and ADR-014 rather than obsolete planning-only status. Complete local code, regression checks, installation/recovery documentation and version control before requesting a concrete external action. Keep production/compatibility tasks open while evidence is missing; never infer deployment or provider acceptance from builds or synthetic tests. Keep real account material out of source, logs and reports. No remote push/publication is authorized by local implementation work.

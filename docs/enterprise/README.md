@@ -1,5 +1,9 @@
 # Smart Passkey Resolver Enterprise
 
+Current (2026-11-27): implementation is authorized and includes real development central key generation/signing, MFA, approved authenticator checks, recovery and a tested local Linux container. [Current evidence](../../reports/enterprise-completion-run-2026-11-27.md), [installation](../../enterprise/deploy/README.md), [user guide](USER_GUIDE.md), [API](DATA_AND_API.md), [ADR-014](../decisions/ADR-014-managed-authenticator-boundary.md). Production readiness is open; managed mode is disabled by default. The paragraphs below are superseded historical planning context, including their former implementation-only approval restrictions.
+
+## Historical planning context
+
 Status: local management prototype under implementation. The owner directly authorized implementation after supplying the v3 specification. The working SPR browser extension remains the baseline. The management API and dashboard are separate from the Bitwarden Clients checkout. There is no production deployment or central passkey signing service.
 
 Read [project status](../PROJECT_STATUS.md), then [requirements](PROJECT_SPEC.md), [architecture](ARCHITECTURE.md), [security](SECURITY.md), [stack](STACK.md), [data and API](DATA_AND_API.md), [operations](OPERATIONS.md), [testing](TESTING.md), the [WebAuthn feasibility checkpoint](WEBAUTHN_FEASIBILITY.md) and the [enterprise roadmap](../../planning/enterprise/ROADMAP.md). The supplied `Smart_Passkey_Resolver_Master_Specification_v3.txt` is the bootstrap source. IDs below remain authoritative for traceability.

@@ -196,7 +196,14 @@ try
     throw new Exception("employee gained admin rights");
 }
 catch (UnauthorizedAccessException) { }
-Console.WriteLine("SPRE application checks passed (51 assertions).");
+var inventory = await management.ListCredentialsAsync(ceoId);
+Check((await management.CredentialSummaryAsync(ceoId)).TotalCredentials == inventory.Count, "summary counts full visible inventory");
+Check((await management.ListCredentialsAsync(ceoId, limit: 1)).Count == Math.Min(1, inventory.Count), "credential page bounded");
+Check((await management.ListCredentialsAsync(ceoId, search: "no-match.example.invalid")).Count == 0, "credential search filtered in database");
+Check(!(await management.ListCredentialsAsync(ceoId, assigneeId: otherMemberId)).Any(), "foreign vault inventory hidden");
+try { await management.ListCredentialsAsync(ceoId, limit: 101); throw new Exception("unbounded page accepted"); }
+catch (ArgumentException) { }
+Console.WriteLine("SPRE application checks passed (56 assertions).");
 
 static void Check(bool condition, string name)
 {

@@ -9,7 +9,7 @@ const { JSDOM } = upstreamRequire("jsdom");
 const source = readFileSync(path.join(__dirname, "../src/Spre.Api/wwwroot/app.js"), "utf8");
 function setup() {
   const dom = new JSDOM('<div id="app"></div>', { url: "http://localhost/", runScripts: "outside-only" });
-  dom.window.eval(source + "\nglobalThis.testApp = { state, task, render, renderAuth, accountPage }; ");
+  dom.window.eval(source + "\nglobalThis.testApp = { state, task, render, renderAuth, accountPage, handlePortalRequest, clearSession }; ");
   return dom;
 }
 
@@ -27,6 +27,49 @@ test("failed first-password submission keeps the first-password form", async () 
     assert.ok(window.document.querySelector('[name="newPassword"]'));
     assert.match(window.document.querySelector('[role="status"]').textContent, /Check the entered values/);
   } finally { dom.window.close(); }
+});
+
+test("cancelling a company approval never requests an authenticator signature", async () => {
+  const dom = setup();
+  try {
+    const { window } = dom;
+    const app = window.testApp;
+    app.state.me = { id: "synthetic-member", username: "demo", role: 0 };
+    app.state.managedEnabled = true;
+    window.fetch = async () => ({ok:true,status:200,json:async()=>({registration:false,
+      accountLabel:"demo@example.test", relyingPartyId:"accounts.example.test", origin:"https://accounts.example.test"})});
+    let signatures = 0;
+    Object.defineProperty(window.navigator, "credentials", {value:{get:async()=>{signatures++;}}});
+    const replies = [];
+    window.postMessage = message => replies.push(message);
+    const pending = app.handlePortalRequest({kind:"approve",requestId:"synthetic-request",operationId:"00000000-0000-0000-0000-000000000001"});
+    await new Promise(resolve=>setTimeout(resolve,0));
+    assert.match(window.document.querySelector('[role="dialog"]').textContent,/accounts.example.test/);
+    window.document.querySelector('[role="dialog"]').dispatchEvent(new window.KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+    await pending;
+    assert.equal(signatures,0);
+    assert.equal(replies.length,1);
+    assert.equal(replies[0].error,"cancelled_or_denied");
+    assert.equal(app.state.busy,false);
+  } finally {dom.window.close();}
+});
+
+test("signing out cancels a pending company choice and clears its dialog", async () => {
+  const dom = setup();
+  try {
+    const {window} = dom;
+    const app = window.testApp;
+    app.state.me={id:"synthetic-member",username:"demo",role:0}; app.state.managedEnabled=true;
+    const replies=[]; window.postMessage=message=>replies.push(message);
+    const pending=app.handlePortalRequest({kind:"choose",requestId:"synthetic-choice",candidates:[
+      {id:"synthetic-key",userName:"demo@example.test",relyingPartyId:"accounts.example.test"}]});
+    assert.ok(window.document.querySelector('[role="dialog"]'));
+    app.clearSession(); await pending;
+    assert.equal(window.document.querySelector('[role="dialog"]'),null);
+    assert.equal(app.state.me,null);
+    assert.equal(replies.length,1);
+    assert.equal(replies[0].error,"cancelled_or_denied");
+  } finally {dom.window.close();}
 });
 
 test("pending action prevents a duplicate mutation and restores controls", async () => {
@@ -61,5 +104,33 @@ test("ending current session signs out the dashboard", async () => {
     assert.equal(window.testApp.state.sessions.length, 0);
     assert.deepEqual(requests, [["/api/v1/me/sessions/synthetic-session-id", "DELETE"]]);
     assert.match(window.document.querySelector("h1").textContent, /Sign in/);
+  } finally { dom.window.close(); }
+});
+
+test("MFA enrollment shows recovery codes once and clears the setup key", async () => {
+  const dom = setup();
+  try {
+    const { window } = dom;
+    const replies = {
+      "/login": { status: "mfa_enrollment", ticket: "synthetic-ticket" },
+      "/mfa/enrollment": { secret: "synthetic-setup-key" },
+      "/mfa/complete": { accessToken: "synthetic-session", recoveryCodes: ["synthetic-recovery-code"] },
+      "/me": { id: "synthetic-member", username: "synthetic-employee", role: 0 }
+    };
+    window.fetch = async url => ({ ok: true, status: 200, json: async () => replies[url.replace("/api/v1", "")] || [] });
+    window.document.querySelector('[name="username"]').value = "synthetic-employee";
+    window.document.querySelector('[name="password"]').value = "synthetic-password";
+    window.document.querySelector("form").dispatchEvent(new window.Event("submit", { cancelable: true }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(window.testApp.state.token, null);
+    assert.equal(window.document.getElementById("setup-key").value, "synthetic-setup-key");
+    window.document.querySelector('[name="code"]').value = "synthetic-code";
+    window.document.querySelector("form").dispatchEvent(new window.Event("submit", { cancelable: true }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(window.testApp.state.enrollment, null);
+    assert.match(window.document.querySelector("textarea").value, /synthetic-recovery-code/);
+    [...window.document.querySelectorAll("button")].find(button => button.textContent === "I've saved my recovery codes").click();
+    assert.equal(window.testApp.state.recoveryCodes.length, 0);
+    assert.equal(window.document.querySelector("textarea"), null);
   } finally { dom.window.close(); }
 });

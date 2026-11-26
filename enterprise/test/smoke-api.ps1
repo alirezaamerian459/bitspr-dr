@@ -4,15 +4,19 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $localDir = Join-Path $repoRoot '.local'
 New-Item -ItemType Directory -Force -Path $localDir | Out-Null
 $dbPath = Join-Path $localDir ('spre-smoke-' + [guid]::NewGuid().ToString('N') + '.db')
-$apiPath = Join-Path $repoRoot 'enterprise\src\Spre.Api\bin\Debug\net8.0\Spre.Api.exe'
+$apiPath = Join-Path $repoRoot 'enterprise\src\Spre.Api\bin\Debug\net10.0\Spre.Api.dll'
+$dotnetPath = Join-Path $repoRoot '.local\dotnet10\dotnet.exe'
+if (-not (Test-Path $dotnetPath)) { $dotnetPath = (Get-Command dotnet).Source }
 $adminPassword = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 $employeePassword = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 $employeeNewPassword = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 $env:SPRE_DEV_DB_PATH = $dbPath
 $env:SPRE_DEV_ADMIN_PASSWORD = $adminPassword
+$priorMfaSetting = $env:SPRE_REQUIRE_MFA
+$env:SPRE_REQUIRE_MFA = 'false' # Baseline management tests; MFA has a separate mandatory suite.
 $stdoutPath = Join-Path $localDir 'spre-smoke-stdout.log'
 $stderrPath = Join-Path $localDir 'spre-smoke-stderr.log'
-$process = Start-Process -FilePath $apiPath -PassThru -WindowStyle Hidden `
+$process = Start-Process -FilePath $dotnetPath -ArgumentList ('"' + $apiPath + '"') -PassThru -WindowStyle Hidden `
     -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
 try {
     $base = 'http://127.0.0.1:5274'
@@ -90,4 +94,6 @@ finally {
     Remove-Item -LiteralPath $stderrPath -ErrorAction SilentlyContinue
     Remove-Item Env:SPRE_DEV_DB_PATH -ErrorAction SilentlyContinue
     Remove-Item Env:SPRE_DEV_ADMIN_PASSWORD -ErrorAction SilentlyContinue
+    if ($null -eq $priorMfaSetting) { Remove-Item Env:SPRE_REQUIRE_MFA -ErrorAction SilentlyContinue }
+    else { $env:SPRE_REQUIRE_MFA = $priorMfaSetting }
 }

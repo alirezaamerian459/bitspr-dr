@@ -11,7 +11,7 @@ var encrypted = Path.Combine(root, "backup.spre");
 var restored = Path.Combine(root, "restored.db");
 var badRestore = Path.Combine(root, "bad.db");
 var tool = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
-    "../../../../../tools/Spre.Backup/bin/Debug/net8.0/Spre.Backup.dll"));
+    $"../../../../../tools/Spre.Backup/bin/Debug/{Path.GetFileName(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory))}/Spre.Backup.dll"));
 try
 {
     var organizationId = Guid.NewGuid();
@@ -72,7 +72,8 @@ finally
 async Task<int> Run(string operation, string input, string output, string phrase)
 {
     using var process = new Process();
-    process.StartInfo.FileName = "dotnet";
+    process.StartInfo.FileName = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(typeof(object).Assembly.Location)!,
+        "../../../dotnet" + (OperatingSystem.IsWindows() ? ".exe" : "")));
     process.StartInfo.ArgumentList.Add(tool);
     process.StartInfo.ArgumentList.Add(operation);
     process.StartInfo.ArgumentList.Add(input);

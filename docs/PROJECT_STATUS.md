@@ -1,5 +1,21 @@
 # Project status
 
+## Current authoritative status — 2026-11-27
+
+The owner authorized implementation across the full enterprise scope. A local implementation now includes MFA, approved authenticator proof, protected central registration/signing, the managed extension transport, permission/lifecycle controls, migrations, encrypted full recovery and a Linux HTTPS package. These are no longer metadata-only prototypes. The managed authenticator is experimental, disabled by default and has **not** passed live PSN/Microsoft or independent protocol/security acceptance. No remote deployment or employee rollout occurred.
+
+Read the [current implementation/verification report](../reports/enterprise-completion-run-2026-11-27.md), [trust decision](decisions/ADR-014-managed-authenticator-boundary.md), [installation runbook](../enterprise/deploy/README.md), [user guide](enterprise/USER_GUIDE.md) and [active completion tasks](../planning/enterprise/completion/tasks.md). The original resolver baseline remains `db029043d21a970b150468e8fc6641a56d591239`; additive local client changes preserve the default personal-vault path. Targeted security dependency patches are reviewed separately from an upstream sync.
+
+Current local client revision: `fba806d52512c3e6714676f4be0185a5c7e6db1c`, following dependency-remediation commit `9b8f0eb`. No remote push, employee installation or production deployment occurred. The Windows local management launcher is `enterprise/start-local.ps1`; HTTPS managed operation setup is in the installation runbook.
+
+Latest local results: application 56, MFA 31, device 15, managed credential 20, lifecycle 14, recovery 9, database backup 9, migrations 6, domain 12 and persistence 4 checks; HTTP/HTTPS 13/24; Linux container 30, including full Linux backup/restore and recovered-key verification on Windows; dashboard six tests. Five targeted client Jest suites passed 123 tests (two upstream todo cases), with 96 additional crypto regression tests passing. Stock authenticator suite: 32 passed, two skipped, one todo. Browser type check, managed-file lint and final Chrome build passed; packaging warnings are recorded in the report. Runtime npm advisory audit fell from ten to zero after selected patch updates; API transitive NuGet query reported no vulnerabilities. These checks are synthetic, not provider certification.
+
+Open blockers: actual host/OS/domain/TLS selection (owner input pending), supervised disposable provider accounts and physical authenticators, independent remote-authenticator review, remaining development-tool advisories, production recovery/rotation/monitoring rehearsal, complete licensing/distribution clearance and capacity evidence. The full development audit remains93 findings (zero critical, ten high,81 moderate, two low) after targeted critical fixes; the runtime audit is separate. See [dependency triage](../reports/enterprise-dependency-review-2026-11-27.md). Broad managed manual selection remains limited to100 candidates; exact-hint selection queries the full authorized set before applying a bound. Long-term capacity targets and audit export/automated retention are not implemented or measured. The full requested production system must remain open.
+
+Active work follows [completion instructions](../planning/enterprise/completion/instructions.md). The sections below are historical snapshots and do not describe the current implementation.
+
+## Historical snapshots (superseded)
+
 ## Enterprise track, 2026-11-26
 
 Latest continuation: own-session controls, atomic assignment-set replacement, restore-time session invalidation, onboarding error retention and duplicate-action prevention are implemented. See the [sessions and recovery report](../reports/enterprise-sessions-and-recovery.md) and `enterprise/test/verify.ps1`. The local application suite reports 51 assertions, backup suite nine assertions, and dashboard suite three tests. Central passkey custody, MFA, provider verification and remote deployment remain incomplete.

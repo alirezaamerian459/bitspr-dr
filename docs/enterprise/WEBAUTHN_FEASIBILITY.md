@@ -1,5 +1,9 @@
 # Central passkey feasibility checkpoint
 
+Current (2026-11-27): a development logical central authenticator now creates protected keys, none-attestation registration and ES256 assertions after fresh company-authenticator proof. Synthetic independent RP verification passed on Windows and Linux. This changes implementation status, not provider acceptance. Read [ADR-014](../decisions/ADR-014-managed-authenticator-boundary.md) for the delegated UP/UV trust issue requiring independent review and [current report](../../reports/enterprise-completion-run-2026-11-27.md) for evidence. Managed endpoints remain off by default; real provider/device compatibility is unverified. Earlier checkpoint conclusions below remain historical.
+
+## Historical source feasibility assessment
+
 Status: source review only, 2026-11-26. No provider test or protected authenticator has been implemented. This checkpoint does not approve central credential custody.
 
 The [WebAuthn Level 3 specification](https://www.w3.org/TR/webauthn-3/) binds credentials to an RP ID and requires the authenticator to report user presence and verification truthfully. The relying party verifies the origin. A generic management API that signs arbitrary browser-provided challenges would not establish those properties. The existing Bitwarden browser extension's request validation, vault eligibility and confirmation path must remain authoritative for SPR.

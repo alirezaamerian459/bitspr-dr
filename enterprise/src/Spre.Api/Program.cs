@@ -1,10 +1,36 @@
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.DataProtection;
+using System.Security.Cryptography.X509Certificates;
 using System.Net;
 using System.Threading.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Spre.Application;
 using Spre.Domain;
 using Spre.Persistence;
+
+// The local container probe pins this service's configured certificate. It never disables
+// certificate validation for application requests or remote clients.
+if (args.Contains("--health-check"))
+{
+    try
+    {
+        var origin = new Uri(Environment.GetEnvironmentVariable("SPRE_PUBLIC_ORIGIN")!);
+        using var expected = LoadCertificate("SPRE_TLS_CERT_PATH", "SPRE_TLS_CERT_PASSWORD_FILE");
+        using var handler = new HttpClientHandler();
+        handler.ServerCertificateCustomValidationCallback = (_, certificate, _, errors) => certificate is not null &&
+            certificate.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256) ==
+            expected.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256) &&
+            (errors & System.Net.Security.SslPolicyErrors.RemoteCertificateNameMismatch) == 0;
+        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(5) };
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            $"https://127.0.0.1:{Environment.GetEnvironmentVariable("SPRE_PORT") ?? "8443"}/health");
+        request.Headers.Host = origin.Authority;
+        using var response = await client.SendAsync(request);
+        Environment.ExitCode = response.IsSuccessStatusCode ? 0 : 1;
+    }
+    catch { Environment.ExitCode = 1; }
+    return;
+}
 
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
@@ -13,31 +39,106 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 });
 builder.Logging.ClearProviders();
 builder.Logging.AddConsole();
-builder.WebHost.UseUrls("http://127.0.0.1:5274");
-var databasePath = Environment.GetEnvironmentVariable("SPRE_DEV_DB_PATH")
+// Framework request/EF diagnostics may include query strings or parameter values.
+// Keep operational failures to safe codes/types; audit records carry explicit safe fields.
+builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
+builder.Logging.AddFilter("Microsoft.EntityFrameworkCore.Database.Command", LogLevel.None);
+builder.Logging.AddFilter("Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware", LogLevel.None);
+var accessMode = Environment.GetEnvironmentVariable("SPRE_ACCESS_MODE") ?? "loopback";
+if (accessMode is not ("loopback" or "staging")) throw new InvalidOperationException("SPRE_ACCESS_MODE must be loopback or staging.");
+var staging = accessMode == "staging";
+var managedEnabled = Environment.GetEnvironmentVariable("SPRE_ENABLE_MANAGED_CREDENTIALS") == "true";
+if (managedEnabled && !staging) throw new InvalidOperationException("Managed credential testing requires HTTPS staging mode.");
+var port = Environment.GetEnvironmentVariable("SPRE_PORT") ?? "5274";
+if (!int.TryParse(port, out var portNumber) || portNumber is < 1024 or > 65535)
+    throw new InvalidOperationException("SPRE_PORT must be between 1024 and 65535.");
+var requireMfa = Environment.GetEnvironmentVariable("SPRE_REQUIRE_MFA") != "false";
+Uri? publicOrigin = null;
+if (staging)
+{
+    if (!requireMfa) throw new InvalidOperationException("Staging requires MFA.");
+    if (!Uri.TryCreate(Environment.GetEnvironmentVariable("SPRE_PUBLIC_ORIGIN"), UriKind.Absolute, out publicOrigin) ||
+        publicOrigin.Scheme != "https" || publicOrigin.AbsolutePath != "/" ||
+        !string.IsNullOrEmpty(publicOrigin.UserInfo + publicOrigin.Query + publicOrigin.Fragment))
+        throw new InvalidOperationException("Staging requires an HTTPS SPRE_PUBLIC_ORIGIN containing only the server origin.");
+    var tls = LoadCertificate("SPRE_TLS_CERT_PATH", "SPRE_TLS_CERT_PASSWORD_FILE", forTls: true);
+    var bindAddress = Environment.GetEnvironmentVariable("SPRE_BIND_ADDRESS") ?? "0.0.0.0";
+    if (!IPAddress.TryParse(bindAddress, out var bind)) throw new InvalidOperationException("Invalid SPRE_BIND_ADDRESS.");
+    builder.WebHost.ConfigureKestrel(options => options.Listen(bind, portNumber, endpoint => endpoint.UseHttps(tls)));
+}
+else builder.WebHost.UseUrls($"http://127.0.0.1:{portNumber}");
+builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 128 * 1024);
+var databasePath = Environment.GetEnvironmentVariable("SPRE_DATABASE_PATH") ?? Environment.GetEnvironmentVariable("SPRE_DEV_DB_PATH")
     ?? Path.Combine(AppContext.BaseDirectory, "spre-development.db");
+if (staging && (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SPRE_DATABASE_PATH")) ||
+    string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SPRE_KEY_RING_PATH"))))
+    throw new InvalidOperationException("Staging requires explicit persistent database and key-ring paths.");
+var keyRingPath = Environment.GetEnvironmentVariable("SPRE_KEY_RING_PATH")
+    ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(databasePath))!, ".spre-keys");
+Directory.CreateDirectory(keyRingPath);
+if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(keyRingPath,
+    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+var dataProtection = builder.Services.AddDataProtection().SetApplicationName("SPR Enterprise")
+    .PersistKeysToFileSystem(new DirectoryInfo(keyRingPath));
+var protectionCertificatePath = Environment.GetEnvironmentVariable("SPRE_PROTECTION_CERT_PATH");
+if (!string.IsNullOrEmpty(protectionCertificatePath))
+{
+    dataProtection.ProtectKeysWithCertificate(LoadCertificate("SPRE_PROTECTION_CERT_PATH", "SPRE_PROTECTION_CERT_PASSWORD_FILE"));
+}
+else if (staging || (!OperatingSystem.IsWindows() && requireMfa))
+    throw new InvalidOperationException("A protection certificate is required for staging and Linux MFA.");
+else if (OperatingSystem.IsWindows()) dataProtection.ProtectKeysWithDpapi();
 builder.Services.AddDbContext<EnterpriseDbContext>(options =>
-    options.UseSqlite($"Data Source={databasePath}"));
+    options.UseSqlite(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = databasePath }.ToString()));
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton(new SessionPolicy(requireMfa));
+builder.Services.AddSingleton(new DevicePolicy(staging ? publicOrigin!.GetLeftPart(UriPartial.Authority) : null));
 builder.Services.AddScoped<IPasswordHasher<MemberRow>, PasswordHasher<MemberRow>>();
 builder.Services.AddScoped<EmployeeIdentityService>();
 builder.Services.AddScoped<SessionService>();
 builder.Services.AddScoped<OrganizationManagementService>();
-builder.Services.AddRateLimiter(options => options.AddPolicy("authentication", context =>
+builder.Services.AddScoped<MfaService>();
+builder.Services.AddScoped<DeviceService>();
+builder.Services.AddScoped<ManagedCredentialService>();
+builder.Services.AddScoped<ManagedPolicyService>();
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("authentication", context =>
     RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = 5, Window = TimeSpan.FromMinutes(1), QueueLimit = 0
-        })));
+        }));
+    options.AddPolicy("mfa", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("managed", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+});
 
 var app = builder.Build();
+app.UseExceptionHandler(handler => handler.Run(async context =>
+{
+    var failure = context.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
+    app.Logger.LogError("Request failed ({FailureType}); trace {TraceId}.", failure?.GetType().Name ?? "Unknown", context.TraceIdentifier);
+    context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+    await context.Response.WriteAsJsonAsync(new { error = "server_error" });
+}));
 app.Use(async (context, next) =>
 {
     if (context.Connection.RemoteIpAddress is not { } remoteAddress ||
-        !IPAddress.IsLoopback(remoteAddress))
+        (!staging && !IPAddress.IsLoopback(remoteAddress)) || (staging && !context.Request.IsHttps))
     {
         context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        return;
+    }
+    if (staging && (!string.Equals(context.Request.Host.Host, publicOrigin!.Host, StringComparison.OrdinalIgnoreCase) ||
+        (context.Request.Host.Port ?? 443) != publicOrigin.Port))
+    {
+        context.Response.StatusCode = StatusCodes.Status400BadRequest;
         return;
     }
     context.Response.Headers.CacheControl = "no-store";
@@ -54,12 +155,14 @@ app.UseStaticFiles();
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<EnterpriseDbContext>();
-    await db.Database.EnsureCreatedAsync();
+    await EnterpriseDatabase.InitializeAsync(db, Environment.GetEnvironmentVariable("SPRE_ADOPT_LEGACY_SCHEMA") == "true");
     if (!await db.Organizations.AnyAsync())
     {
-        var adminPassword = Environment.GetEnvironmentVariable("SPRE_DEV_ADMIN_PASSWORD");
+        var bootstrapFile = Environment.GetEnvironmentVariable("SPRE_BOOTSTRAP_PASSWORD_FILE");
+        var adminPassword = !string.IsNullOrEmpty(bootstrapFile) ? File.ReadAllText(bootstrapFile).TrimEnd('\r', '\n') :
+            !staging ? Environment.GetEnvironmentVariable("SPRE_DEV_ADMIN_PASSWORD") : null;
         if (string.IsNullOrEmpty(adminPassword) || adminPassword.Length < 15)
-            throw new InvalidOperationException("Set SPRE_DEV_ADMIN_PASSWORD before first local startup.");
+            throw new InvalidOperationException("A bootstrap password file (or loopback development password) is required for first startup.");
         var org = new OrganizationRow { Id = Guid.NewGuid(), Name = "Local Development Organization" };
         var admin = new MemberRow
         {
@@ -74,18 +177,51 @@ using (var scope = app.Services.CreateScope())
     }
 }
 
-app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
+app.MapGet("/health", async (EnterpriseDbContext db) => await db.Database.CanConnectAsync()
+    ? Results.Ok(new { status = "ok" }) : Results.StatusCode(503));
+app.MapDeviceEndpoints();
+app.MapManagedEndpoints(managedEnabled);
+app.MapCredentialLifecycle();
 
 app.MapPost("/api/v1/login", async (LoginRequest request, EnterpriseDbContext db,
-    EmployeeIdentityService identities, SessionService sessions) =>
+    EmployeeIdentityService identities, SessionService sessions, MfaService mfa) =>
 {
     var org = await db.Organizations.SingleOrDefaultAsync();
     if (org is null) return Results.Unauthorized();
     var member = await identities.VerifyActiveCredentialsAsync(org.Id, request.Username, request.Password);
     if (member is null) return Results.Unauthorized();
+    if (requireMfa || await db.Mfa.AnyAsync(m => m.MemberId == member.Id && m.Enabled))
+        return Results.Ok(await mfa.BeginAsync(member.Id));
     var token = await sessions.CreateAsync(member.Id);
     return Results.Ok(new { accessToken = token, expiresInSeconds = 8 * 60 * 60 });
 }).RequireRateLimiting("authentication");
+
+app.MapPost("/api/v1/mfa/enrollment", async (MfaTicketRequest request, MfaService mfa) =>
+{
+    try { return Results.Ok(await mfa.BeginEnrollmentAsync(request.Ticket)); }
+    catch (UnauthorizedAccessException) { return Results.Unauthorized(); }
+}).RequireRateLimiting("mfa");
+
+app.MapPost("/api/v1/mfa/complete", async (MfaCodeRequest request, MfaService mfa) =>
+{
+    try
+    {
+        var result = await mfa.CompleteAsync(request.Ticket, request.Code);
+        return result is null ? Results.Unauthorized() : Results.Ok(result);
+    }
+    catch (UnauthorizedAccessException) { return Results.Unauthorized(); }
+    catch (DbUpdateConcurrencyException) { return Results.Unauthorized(); }
+}).RequireRateLimiting("mfa");
+
+app.MapPost("/api/v1/me/recovery-codes", async (HttpContext context, RecoveryCodesRequest request, SessionService sessions, MfaService mfa) =>
+{
+    var actor = await ResolveActor(context, sessions);
+    if (actor is null) return Results.Unauthorized();
+    try { return Results.Ok(new { recoveryCodes = await mfa.RegenerateRecoveryCodesAsync(actor.Id,
+        context.Request.Headers.Authorization.ToString()[7..], request.CurrentPassword, request.Code) }); }
+    catch (UnauthorizedAccessException) { return Results.BadRequest(new { error = "invalid_verification" }); }
+    catch (DbUpdateConcurrencyException) { return Results.BadRequest(new { error = "invalid_verification" }); }
+}).RequireRateLimiting("mfa");
 
 app.MapGet("/api/v1/me", async (HttpContext context, SessionService sessions) =>
 {
@@ -183,6 +319,19 @@ app.MapPost("/api/v1/employees/{id:guid}/revoke-sessions", async (HttpContext co
     catch (KeyNotFoundException) { return Results.NotFound(); }
 });
 
+app.MapPost("/api/v1/employees/{id:guid}/reset-mfa", async (HttpContext context, Guid id,
+    AdminPasswordRequest request, SessionService sessions, OrganizationManagementService management) =>
+{
+    var actor = await ResolveActor(context, sessions);
+    if (actor is null) return Results.Unauthorized();
+    if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+    if (!await management.VerifyAdministratorPasswordAsync(actor.Id, request.CurrentPassword))
+        return Results.BadRequest(new { error = "invalid_password" });
+    try { await management.ResetEmployeeMfaAsync(actor.Id, id); return Results.NoContent(); }
+    catch (KeyNotFoundException) { return Results.NotFound(); }
+    catch (InvalidOperationException) { return Results.Conflict(new { error = "invalid_transition" }); }
+}).RequireRateLimiting("mfa");
+
 app.MapPut("/api/v1/me/profile", async (HttpContext context, ChangeProfileRequest request,
     SessionService sessions, OrganizationManagementService management) =>
 {
@@ -195,11 +344,21 @@ app.MapPut("/api/v1/me/profile", async (HttpContext context, ChangeProfileReques
     catch (InvalidOperationException) { return Results.Conflict(new { error = "conflict" }); }
 });
 
-app.MapGet("/api/v1/credentials", async (HttpContext context, SessionService sessions,
+app.MapGet("/api/v1/credentials/summary", async (HttpContext context, SessionService sessions,
     OrganizationManagementService management) =>
 {
     var actor = await ResolveActor(context, sessions);
-    return actor is null ? Results.Unauthorized() : Results.Ok(await management.ListCredentialsAsync(actor.Id));
+    return actor is null ? Results.Unauthorized() : Results.Ok(await management.CredentialSummaryAsync(actor.Id));
+});
+
+app.MapGet("/api/v1/credentials", async (HttpContext context, int? offset, int? limit, string? search, Guid? assigneeId, SessionService sessions,
+    OrganizationManagementService management) =>
+{
+    var actor = await ResolveActor(context, sessions);
+    if (actor is null) return Results.Unauthorized();
+    try { return Results.Ok(await management.ListCredentialsAsync(actor.Id, offset ?? 0, limit ?? 100, search, assigneeId)); }
+    catch (ArgumentException) { return Results.BadRequest(new { error = "invalid_input" }); }
+    catch (UnauthorizedAccessException) { return Results.NotFound(); }
 });
 
 app.MapGet("/api/v1/credentials/{id:guid}/access", async (HttpContext context, Guid id,
@@ -275,20 +434,23 @@ app.MapPatch("/api/v1/credentials/{id:guid}/state", async (HttpContext context, 
     catch (ArgumentException) { return Results.BadRequest(new { error = "invalid_state" }); }
 });
 
-app.MapGet("/api/v1/audit", async (HttpContext context, SessionService sessions,
+app.MapGet("/api/v1/audit", async (HttpContext context, int? offset, int? limit, SessionService sessions,
     OrganizationManagementService management) =>
 {
     var actor = await ResolveActor(context, sessions);
     if (actor is null) return Results.Unauthorized();
     if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
-    return Results.Ok(await management.ListAuditAsync(actor.Id));
+    try { return Results.Ok(await management.ListAuditAsync(actor.Id, offset ?? 0, limit ?? 100)); }
+    catch (ArgumentException) { return Results.BadRequest(new { error = "invalid_input" }); }
 });
 
-app.MapGet("/api/v1/me/activity", async (HttpContext context, SessionService sessions,
+app.MapGet("/api/v1/me/activity", async (HttpContext context, int? offset, int? limit, SessionService sessions,
     OrganizationManagementService management) =>
 {
     var actor = await ResolveActor(context, sessions);
-    return actor is null ? Results.Unauthorized() : Results.Ok(await management.ListOwnAuditAsync(actor.Id));
+    if (actor is null) return Results.Unauthorized();
+    try { return Results.Ok(await management.ListOwnAuditAsync(actor.Id, offset ?? 0, limit ?? 100)); }
+    catch (ArgumentException) { return Results.BadRequest(new { error = "invalid_input" }); }
 });
 
 app.MapPost("/api/v1/employees", async (HttpContext context, CreateEmployeeRequest request,
@@ -334,6 +496,18 @@ static async Task<MemberSummary?> ResolveActor(HttpContext context, SessionServi
         ? await sessions.ResolveAsync(header[7..]) : null;
 }
 
+static X509Certificate2 LoadCertificate(string pathSetting, string passwordFileSetting, bool forTls = false)
+{
+    var path = Environment.GetEnvironmentVariable(pathSetting) ?? throw new InvalidOperationException($"{pathSetting} is required.");
+    var passwordFile = Environment.GetEnvironmentVariable(passwordFileSetting) ?? throw new InvalidOperationException($"{passwordFileSetting} is required.");
+    // Windows Schannel needs a profile-backed key container for server TLS certificates.
+    var storage = forTls && OperatingSystem.IsWindows() ? X509KeyStorageFlags.DefaultKeySet : X509KeyStorageFlags.EphemeralKeySet;
+    var certificate = X509CertificateLoader.LoadPkcs12FromFile(path, File.ReadAllText(passwordFile).TrimEnd('\r', '\n'), storage);
+    if (!certificate.HasPrivateKey || certificate.NotBefore.ToUniversalTime() > DateTime.UtcNow || certificate.NotAfter.ToUniversalTime() <= DateTime.UtcNow)
+        throw new InvalidOperationException("Certificate requires a private key and current validity.");
+    return certificate;
+}
+
 static async Task<IResult> UpdateAssignment(HttpContext context, Guid credentialId, Guid memberId,
     AssignmentRequest request, SessionService sessions, OrganizationManagementService management)
 {
@@ -349,6 +523,9 @@ static async Task<IResult> UpdateAssignment(HttpContext context, Guid credential
 }
 
 internal sealed record LoginRequest(string Username, string Password);
+internal sealed record MfaTicketRequest(string Ticket);
+internal sealed record MfaCodeRequest(string Ticket, string Code);
+internal sealed record RecoveryCodesRequest(string CurrentPassword, string Code);
 internal sealed record CreateEmployeeRequest(string Username, string TemporaryPassword);
 internal sealed record FirstPasswordChangeRequest(string Username, string TemporaryPassword, string NewPassword);
 internal sealed record ChangeStateRequest(string State, string CurrentPassword);

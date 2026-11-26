@@ -1,5 +1,7 @@
 # SPRE delivery roadmap
 
+Current 2026-11-27: local implementation spans P03–P13 with synthetic evidence; P02/P07 provider/protocol acceptance, P14 independent security, P15 actual hosted staging and P16 production remain open. Use the [active completion checklist](completion/tasks.md) and [current report](../../reports/enterprise-completion-run-2026-11-27.md). Earlier discovery-only status below is historical; completed local work is not permission to claim unverified acceptance gates.
+
 Current phase: P00/P01 discovery and foundational domain implementation by direct owner instruction. Each later phase requires its relevant feasibility and acceptance evidence; no phase is marked complete by source generation alone.
 
 | Phase | Goal | Gate |

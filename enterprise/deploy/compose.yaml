@@ -1,0 +1,36 @@
+services:
+  spre:
+    image: spre-local:${SPRE_RELEASE:-development}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${SPRE_PUBLISH_ADDRESS:-127.0.0.1}:8443:8443"
+    environment:
+      SPRE_PUBLIC_ORIGIN: ${SPRE_PUBLIC_ORIGIN:?Set the HTTPS origin including port 8443}
+      SPRE_ENABLE_MANAGED_CREDENTIALS: ${SPRE_ENABLE_MANAGED_CREDENTIALS:-false}
+      SPRE_TLS_CERT_PATH: /run/secrets/tls.pfx
+      SPRE_TLS_CERT_PASSWORD_FILE: /run/secrets/tls-password
+      SPRE_PROTECTION_CERT_PATH: /run/secrets/protection.pfx
+      SPRE_PROTECTION_CERT_PASSWORD_FILE: /run/secrets/protection-password
+      SPRE_BOOTSTRAP_PASSWORD_FILE: /run/secrets/bootstrap-password
+    volumes:
+      - spre_data:/data
+      - spre_keys:/keys
+      - ${SPRE_SECRETS_DIRECTORY:?Set an absolute protected secrets directory}:/run/secrets:ro
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    cap_drop:
+      - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  spre_data:
+  spre_keys:

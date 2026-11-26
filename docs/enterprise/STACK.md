@@ -1,5 +1,9 @@
 # Enterprise technology stack
 
+Current (2026-11-27): .NET SDK 10.0.404, ASP.NET Core runtime 10.0.15, EF Core SQLite 10.0.15, Otp.NET 1.4.1, Fido2 4.3.3, ASP.NET Core Identity/Data Protection, static HTML/CSS/JavaScript. The browser retains its pinned source baseline with additive managed integration and reviewed runtime dependency patches (Angular 21.2.26, node-forge 1.4.4, multer 2.5.0). Docker images pin SDK/runtime versions; the API and backup tool commit NuGet lockfiles and Docker restores in locked mode. No additional database, queue, microservice or paid Bitwarden feature is introduced. [Current evidence](../../reports/enterprise-completion-run-2026-11-27.md).
+
+## Historical stack proposal (superseded)
+
 The local prototype uses .NET 8, ASP.NET Core, EF Core SQLite 8.0.10 and a dependency-free dashboard served by the API. The dashboard reuses Bitwarden visual cues without importing its Angular runtime or claiming Bitwarden branding. Production dependencies and license obligations still require review.
 
 | Layer | Candidate | Alternative or gate |

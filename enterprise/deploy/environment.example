@@ -1,0 +1,7 @@
+# Configuration only. Put passwords and certificates in the protected secrets directory.
+SPRE_RELEASE=development
+SPRE_PUBLIC_ORIGIN=https://vault.example.test:8443
+SPRE_PUBLISH_ADDRESS=127.0.0.1
+SPRE_SECRETS_DIRECTORY=/absolute/path/to/spre-secrets
+# Enable only for isolated compatibility tests until independent review and provider checks pass.
+SPRE_ENABLE_MANAGED_CREDENTIALS=false

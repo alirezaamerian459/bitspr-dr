@@ -4,3 +4,8 @@
 @media(max-width:700px){.shell{display:block}.sidebar{display:none}.content{padding:20px 16px 88px}.topbar{padding:0 16px}.top-actions .username{display:none}.mobile-nav{position:fixed;bottom:0;left:0;right:0;background:white;border-top:1px solid var(--border);display:flex;z-index:5;overflow:auto}.mobile-nav .nav{min-width:90px;flex:1;display:grid;justify-items:center;font-size:.7rem;gap:1px;margin:0;border-radius:0;padding:7px 4px}.page-head{display:block}.page-head .btn{margin-top:14px}.card{padding:18px}.credential{grid-template-columns:1fr}.auth-card{padding:24px}}
 @media(prefers-reduced-motion:no-preference){.btn,.nav{transition:background-color .16s ease,color .16s ease}}@media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 .status-line{margin-top:8px}
+textarea{font:inherit;max-width:100%;width:100%;padding:10px;border:1px solid #b7c2d0;border-radius:6px;resize:vertical}
+.modal{max-height:calc(100dvh - 32px);overflow-y:auto;overflow-wrap:anywhere}
+.modal select{display:block;width:100%;min-height:44px;border:1px solid #b7c2d0;border-radius:6px;padding:9px}
+.pill.pendingdeletion{background:#fff0df;color:#7e4a0a}
+@media(max-width:700px){.mobile-nav>nav{display:flex;width:100%}.mobile-nav .nav{min-width:0;min-height:56px;padding:8px 3px;overflow-wrap:anywhere}.topbar .brand{font-size:.85rem}.topbar .top-actions button{white-space:nowrap}}

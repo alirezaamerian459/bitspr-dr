@@ -10,6 +10,15 @@ public sealed class EnterpriseDbContext(DbContextOptions<EnterpriseDbContext> op
     public DbSet<AssignmentRow> Assignments => Set<AssignmentRow>();
     public DbSet<AuditRow> Audit => Set<AuditRow>();
     public DbSet<SessionRow> Sessions => Set<SessionRow>();
+    public DbSet<MfaRow> Mfa => Set<MfaRow>();
+    public DbSet<LoginChallengeRow> LoginChallenges => Set<LoginChallengeRow>();
+    public DbSet<RecoveryCodeRow> RecoveryCodes => Set<RecoveryCodeRow>();
+    public DbSet<DeviceRow> Devices => Set<DeviceRow>();
+    public DbSet<DeviceCeremonyRow> DeviceCeremonies => Set<DeviceCeremonyRow>();
+    public DbSet<RelyingPartyRuleRow> RelyingPartyRules => Set<RelyingPartyRuleRow>();
+    public DbSet<MemberPermissionRow> MemberPermissions => Set<MemberPermissionRow>();
+    public DbSet<ProtectedPasskeyRow> ProtectedPasskeys => Set<ProtectedPasskeyRow>();
+    public DbSet<ManagedOperationRow> ManagedOperations => Set<ManagedOperationRow>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -59,6 +68,7 @@ public sealed class EnterpriseDbContext(DbContextOptions<EnterpriseDbContext> op
             e.HasKey(x => x.Id);
             e.Property(x => x.Action).HasMaxLength(80).IsRequired();
             e.Property(x => x.Result).HasMaxLength(32).IsRequired();
+            e.Property(x => x.OccurredAtUtc).HasConversion(value => value.ToUnixTimeMilliseconds(), value => DateTimeOffset.FromUnixTimeMilliseconds(value));
             e.HasIndex(x => new { x.OrganizationId, x.OccurredAtUtc });
             e.HasOne<OrganizationRow>().WithMany().HasForeignKey(x => x.OrganizationId)
                 .OnDelete(DeleteBehavior.Restrict);
@@ -72,6 +82,77 @@ public sealed class EnterpriseDbContext(DbContextOptions<EnterpriseDbContext> op
             e.HasOne<MemberRow>().WithMany().HasForeignKey(x => new { x.OrganizationId, x.MemberId })
                 .HasPrincipalKey(x => new { x.OrganizationId, x.Id })
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<MfaRow>(e =>
+        {
+            e.HasKey(x => x.MemberId);
+            e.Property(x => x.ProtectedSecret).IsRequired();
+            e.Property(x => x.LastUsedStep).IsConcurrencyToken();
+            e.Property(x => x.FailedAttempts).IsConcurrencyToken();
+            e.HasOne<MemberRow>().WithMany().HasForeignKey(x => new { x.OrganizationId, x.MemberId })
+                .HasPrincipalKey(x => new { x.OrganizationId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<LoginChallengeRow>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.TokenHash).IsUnique();
+            e.Property(x => x.TokenHash).HasMaxLength(64).IsRequired();
+            e.HasOne<MemberRow>().WithMany().HasForeignKey(x => new { x.OrganizationId, x.MemberId })
+                .HasPrincipalKey(x => new { x.OrganizationId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<RecoveryCodeRow>(e =>
+        {
+            e.HasKey(x => new { x.MemberId, x.CodeHash });
+            e.Property(x => x.CodeHash).HasMaxLength(64).IsRequired();
+            e.HasOne<MemberRow>().WithMany().HasForeignKey(x => x.MemberId).OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<DeviceRow>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasAlternateKey(x => new { x.OrganizationId, x.MemberId, x.Id });
+            e.HasIndex(x => x.CredentialId).IsUnique();
+            e.Property(x => x.Name).HasMaxLength(80).IsRequired();
+            e.Property(x => x.CredentialId).IsRequired();
+            e.Property(x => x.PublicKey).IsRequired();
+            e.Property(x => x.SignCount).IsConcurrencyToken();
+            e.HasOne<MemberRow>().WithMany().HasForeignKey(x => new { x.OrganizationId, x.MemberId })
+                .HasPrincipalKey(x => new { x.OrganizationId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<DeviceCeremonyRow>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.OptionsJson).IsRequired();
+            e.HasOne<MemberRow>().WithMany().HasForeignKey(x => new { x.OrganizationId, x.MemberId })
+                .HasPrincipalKey(x => new { x.OrganizationId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<SessionRow>().HasOne<DeviceRow>().WithMany()
+            .HasForeignKey(x => new { x.OrganizationId, x.MemberId, x.DeviceId })
+            .HasPrincipalKey(x => new { x.OrganizationId, x.MemberId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<RelyingPartyRuleRow>(e =>
+        {
+            e.HasKey(x => new { x.OrganizationId, x.RelyingPartyId, x.Origin });
+            e.HasOne<OrganizationRow>().WithMany().HasForeignKey(x => x.OrganizationId).OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<MemberPermissionRow>(e =>
+        {
+            e.HasKey(x => x.MemberId);
+            e.HasOne<MemberRow>().WithMany().HasForeignKey(x => new { x.OrganizationId, x.MemberId })
+                .HasPrincipalKey(x => new { x.OrganizationId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<ProtectedPasskeyRow>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.WebAuthnCredentialId).IsUnique();
+            e.HasOne<CredentialRow>().WithMany().HasForeignKey(x => new { x.OrganizationId, x.Id })
+                .HasPrincipalKey(x => new { x.OrganizationId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<ManagedOperationRow>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasOne<MemberRow>().WithMany().HasForeignKey(x => new { x.OrganizationId, x.MemberId })
+                .HasPrincipalKey(x => new { x.OrganizationId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<DeviceRow>().WithMany().HasForeignKey(x => new { x.OrganizationId, x.MemberId, x.DeviceId })
+                .HasPrincipalKey(x => new { x.OrganizationId, x.MemberId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         });
     }
 }
@@ -102,6 +183,7 @@ public sealed class CredentialRow
     public required string RelyingPartyId { get; set; }
     public required string AccountLabel { get; set; }
     public int State { get; set; }
+    public long? DeletionRequestedAtUnixSeconds { get; set; }
 }
 
 public sealed class AssignmentRow
@@ -130,4 +212,105 @@ public sealed class SessionRow
     public required string TokenHash { get; set; }
     public long ExpiresAtUnixSeconds { get; set; }
     public long? RevokedAtUnixSeconds { get; set; }
+    public bool MfaVerified { get; set; }
+    public Guid? DeviceId { get; set; }
+}
+
+public sealed class MfaRow
+{
+    public Guid MemberId { get; set; }
+    public Guid OrganizationId { get; set; }
+    public required string ProtectedSecret { get; set; }
+    public bool Enabled { get; set; }
+    public long SetupExpiresAtUnixSeconds { get; set; }
+    public long LastUsedStep { get; set; } = -1;
+    public int FailedAttempts { get; set; }
+    public long LockedUntilUnixSeconds { get; set; }
+}
+
+public sealed class LoginChallengeRow
+{
+    public Guid Id { get; set; }
+    public Guid MemberId { get; set; }
+    public Guid OrganizationId { get; set; }
+    public required string TokenHash { get; set; }
+    public bool Enrollment { get; set; }
+    public int Attempts { get; set; }
+    public long ExpiresAtUnixSeconds { get; set; }
+    public bool Used { get; set; }
+}
+
+public sealed class RecoveryCodeRow
+{
+    public Guid MemberId { get; set; }
+    public required string CodeHash { get; set; }
+}
+
+public sealed class DeviceRow
+{
+    public Guid Id { get; set; }
+    public Guid OrganizationId { get; set; }
+    public Guid MemberId { get; set; }
+    public required string Name { get; set; }
+    public required string CredentialId { get; set; }
+    public required byte[] PublicKey { get; set; }
+    public long SignCount { get; set; }
+    public bool BackupEligible { get; set; }
+    public int State { get; set; } // 0 pending, 1 approved, 2 revoked
+    public long CreatedAtUnixSeconds { get; set; }
+}
+
+public sealed class DeviceCeremonyRow
+{
+    public Guid Id { get; set; }
+    public Guid OrganizationId { get; set; }
+    public Guid MemberId { get; set; }
+    public Guid? DeviceId { get; set; }
+    public Guid? SessionId { get; set; }
+    public required string Name { get; set; }
+    public required string OptionsJson { get; set; }
+    public bool Registration { get; set; }
+    public bool Used { get; set; }
+    public long ExpiresAtUnixSeconds { get; set; }
+}
+
+public sealed class RelyingPartyRuleRow
+{
+    public Guid OrganizationId { get; set; }
+    public required string RelyingPartyId { get; set; }
+    public required string Origin { get; set; }
+}
+public sealed class MemberPermissionRow
+{
+    public Guid MemberId { get; set; }
+    public Guid OrganizationId { get; set; }
+    public bool CanRegister { get; set; } = true;
+    public bool CanUse { get; set; } = true;
+}
+public sealed class ProtectedPasskeyRow
+{
+    public Guid Id { get; set; }
+    public Guid OrganizationId { get; set; }
+    public required string WebAuthnCredentialId { get; set; }
+    public required byte[] PublicKey { get; set; }
+    public required string ProtectedPrivateKey { get; set; }
+    public required byte[] UserHandle { get; set; }
+    public required string UserName { get; set; }
+}
+public sealed class ManagedOperationRow
+{
+    public Guid Id { get; set; }
+    public Guid OrganizationId { get; set; }
+    public Guid MemberId { get; set; }
+    public Guid SessionId { get; set; }
+    public Guid DeviceId { get; set; }
+    public Guid? CredentialId { get; set; }
+    public bool Registration { get; set; }
+    public required string RelyingPartyId { get; set; }
+    public required string Origin { get; set; }
+    public required string AccountLabel { get; set; }
+    public required string ProtectedPayload { get; set; }
+    public required string DeviceOptionsJson { get; set; }
+    public long ExpiresAtUnixSeconds { get; set; }
+    public bool Used { get; set; }
 }

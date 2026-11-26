@@ -5,6 +5,8 @@ using Microsoft.Data.Sqlite;
 const int MaxDatabaseBytes = 256 * 1024 * 1024;
 const int Iterations = 600_000;
 var magic = Encoding.ASCII.GetBytes("SPREBACKUP1");
+if (args.Length > 0 && args[0] is "bundle-backup" or "bundle-restore")
+    return await RecoveryBundleTool.RunAsync(args);
 if (args.Length != 3 || args[0] is not ("backup" or "restore"))
 {
     Console.Error.WriteLine("Usage: Spre.Backup backup <database.db> <backup.spre> | restore <backup.spre> <new-database.db>");

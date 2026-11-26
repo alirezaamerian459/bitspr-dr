@@ -1,5 +1,15 @@
 # SPRE implementation
 
+Current (2026-11-27): .NET 10 LTS / EF Core SQLite 10.0.15 management service, static dashboard, MFA, approved authenticators, experimental protected central credentials and managed extension connection. The old descriptions below are retained as history and are superseded by the [current report](../reports/enterprise-completion-run-2026-11-27.md).
+
+Start with [installation](deploy/README.md), [user guide](../docs/enterprise/USER_GUIDE.md), [API contract](../docs/enterprise/DATA_AND_API.md) and [protocol trust boundary](../docs/decisions/ADR-014-managed-authenticator-boundary.md). Run `pwsh -NoProfile -File enterprise/test/verify.ps1` from the repository root for local checks after restoring dependencies. For the Linux test, build `spre-local:completion-test` from `deploy/Dockerfile`, then run `dotnet run --project enterprise/test/Spre.Http.Checks -- --container`. Use the installed .NET 10 SDK or the ignored workspace-local SDK. API and recovery-tool NuGet lockfiles support locked restore.
+
+Managed operations are disabled by default. Provider acceptance, physical-device testing, independent review and remote installation remain open. Do not use this as an accepted production credential custodian yet.
+
+For the Windows local management console, run `pwsh -NoProfile -File enterprise/start-local.ps1`. It selects .NET 10, asks privately for a new bootstrap password on first use, stores local data under ignored `.local/enterprise/`, requires MFA, and opens no network listener beyond loopback. Visit `http://127.0.0.1:5274` and use initial username `ceo`. Central passkey testing requires the HTTPS package and approved authenticator workflow.
+
+## Historical prototype notes
+
 The first implemented module is [Spre.Domain](src/Spre.Domain/OrganizationModel.cs). It models stable employee IDs, organization-owned credential metadata, assignments, state transitions and deny-by-default permission checks. [Local checks](test/Spre.Domain.Checks/Program.cs) exercise role, organization and revocation boundaries using synthetic data. [Spre.Persistence](src/Spre.Persistence/EnterpriseDbContext.cs) adds a relational SQLite development schema with organization-scoped credential and assignment foreign keys; [constraint checks](test/Spre.Persistence.Checks/Program.cs) cover duplicates, missing creators, cross-organization assignments and deletion protection.
 
 Run `dotnet run --project enterprise/test/Spre.Domain.Checks/Spre.Domain.Checks.csproj` and `dotnet run --project enterprise/test/Spre.Persistence.Checks/Spre.Persistence.Checks.csproj` from the workspace root. The projects target .NET 8; persistence uses EF Core SQLite 8.0.10 for local development.

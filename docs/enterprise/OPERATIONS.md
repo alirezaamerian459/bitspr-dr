@@ -1,5 +1,9 @@
 # Operations and hosting plan
 
+Current (2026-11-27): [installation and recovery runbook](../../enterprise/deploy/README.md) is authoritative. A nonroot Linux container passed HTTPS, MFA, device-bound synthetic registration/signing and its local health probe. Remote installation has not happened; host/domain input is pending. Full encrypted custody bundles and lockdown restoration are implemented, with single-certificate protection and documented size limits. Scheduling/off-host copies, operational drills, rotation and RPO/RTO measurement remain open. The database-only notes below cannot describe a complete backup of the new protected credentials.
+
+## Historical database-only backup notes
+
 Status: proposed; no server is deployed.
 
 OPS01–OPS09: Target portability across local development, an organization-controlled Linux PC and a VPS using the same reviewed package. Docker Compose, HTTPS and a private database/key network are candidates. Actual host sizing, TLS endpoint provisioning and network topology require tests. CEO workstation uptime must not be a dependency. Outages deny managed credential operations.

@@ -1,16 +1,26 @@
 "use strict";
 
 const root = document.getElementById("app");
-const state = { token: null, me: null, page: "overview", employees: [], credentials: [], vaults: [], sessions: [], audit: [], message: null, firstPasswordChange: false, busy: false };
+const state = { token: null, me: null, page: "overview", employees: [], credentials: [], vaults: [], sessions: [], devices: [], devicesAvailable: false, permissions: [], rules: [], managedEnabled: false, audit: [], auditOffset: 0, message: null, firstPasswordChange: false, busy: false, mfaTicket: null, enrollment: null, recoveryCodes: [] };
+Object.assign(state, { credentialOffset: 0, credentialSearch: "", credentialAssignee: null, summary: null });
 
 function clearSession() {
+  for (const controller of portalRequests.values()) controller.abort();
+  portalRequests.clear();
+  if (state.token) window.postMessage({ source: "SPRE_PORTAL", kind: "disconnect" }, location.origin);
   state.token = null; state.me = null; state.page = "overview";
   state.employees = []; state.credentials = []; state.vaults = []; state.sessions = []; state.audit = [];
+  state.devices = []; state.devicesAvailable = false;
+  state.mfaTicket = null; state.enrollment = null; state.recoveryCodes = [];
+  state.permissions = []; state.rules = []; state.managedEnabled = false;
+  state.auditOffset = 0;
+  state.credentialOffset = 0; state.credentialSearch = ""; state.credentialAssignee = null; state.summary = null;
 }
 
 function element(tag, attributes = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(attributes)) {
+    if (value === undefined || value === null) continue;
     if (key === "class") node.className = value;
     else if (key === "text") node.textContent = value;
     else if (key === "onClick") node.addEventListener("click", value);
@@ -29,15 +39,24 @@ const field = (label, name, type = "text", value = "") => {
   return element("div", { class: "field" }, element("label", { for: id }, label),
     element("input", { id, name, type, value, required: "", autocomplete: type === "password" ? "off" : "on" }));
 };
-const pill = value => text("span", value, `pill ${String(value).toLowerCase()}`);
+const pill = value => text("span", value, `pill ${String(value).toLowerCase().replace(/\s+/g, "")}`);
 
-async function api(path, method = "GET", body) {
-  const response = await fetch(`/api/v1${path}`, {
+async function api(path, method = "GET", body, signal) {
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  const timeout = setTimeout(cancel, 15000);
+  if (signal?.aborted) controller.abort();
+  signal?.addEventListener("abort", cancel, { once: true });
+  let response;
+  try { response = await fetch(`/api/v1${path}`, {
     method, cache: "no-store", credentials: "omit",
     headers: { ...(state.token ? { Authorization: `Bearer ${state.token}` } : {}),
       ...(body ? { "Content-Type": "application/json" } : {}) },
-    body: body ? JSON.stringify(body) : undefined
-  });
+    body: body ? JSON.stringify(body) : undefined, signal: controller.signal
+  }); } catch (error) {
+    if (controller.signal.aborted) throw new Error(signal?.aborted ? "Operation cancelled." : "The server did not respond. Try again.");
+    throw error;
+  } finally { clearTimeout(timeout); signal?.removeEventListener("abort", cancel); }
   if (response.status === 401 && state.token) {
     clearSession();
     render();
@@ -48,7 +67,12 @@ async function api(path, method = "GET", body) {
     const messages = { invalid_input: "Check the entered values.", invalid_state: "Invalid state.",
       invalid_role: "Invalid role.", invalid_transition: "This change is not allowed for the current state.",
       conflict: "This value is already in use or the record changed.", invalid_password: "Incorrect password." };
+    messages.device_unavailable = "Authenticator enrollment requires the configured HTTPS server.";
+    messages.invalid_device_proof = "Authenticator verification failed. Start again.";
+    messages.managed_disabled = "Central credential testing is disabled on this server.";
+    messages.invalid_verification = "Verification failed. Use your current password and a fresh code, or wait five minutes after repeated failures.";
     throw new Error(messages[detail.error] || (response.status === 403 ? "You do not have permission." :
+      response.status === 401 && path.startsWith("/mfa/") ? "Verification failed. Wait for a new code or restart sign-in." :
       response.status === 404 ? "Record not found." : `Request failed (${response.status}).`));
   }
   return response.status === 204 ? null : response.json();
@@ -66,13 +90,18 @@ async function task(work, success) {
 }
 async function refresh() {
   if (!state.me) return;
-  state.credentials = await api("/credentials");
+  state.credentials = await api(`/credentials?offset=${state.credentialOffset}&limit=50&search=${encodeURIComponent(state.credentialSearch)}${state.credentialAssignee ? `&assigneeId=${encodeURIComponent(state.credentialAssignee)}` : ""}`);
+  state.summary = await api("/credentials/summary");
   state.vaults = await api("/vaults");
   state.sessions = await api("/me/sessions");
+  const devices = await api("/devices");
+  state.devices = devices.items || []; state.devicesAvailable = devices.available === true;
+  const managed = await api("/managed/status"); state.managedEnabled = managed.enabled === true;
   if (state.me.role === 1) {
-    [state.employees, state.audit] = await Promise.all([api("/employees"), api("/audit")]);
+    [state.employees, state.audit, state.permissions, state.rules] = await Promise.all([
+      api("/employees"), api(`/audit?offset=${state.auditOffset}&limit=50`), api("/managed/permissions"), api("/managed/rules")]);
   } else {
-    state.audit = await api("/me/activity");
+    state.audit = await api(`/me/activity?offset=${state.auditOffset}&limit=50`);
   }
 }
 
@@ -106,15 +135,21 @@ function renderAuth(change = state.firstPasswordChange) {
             username, temporaryPassword: password, newPassword: String(data.get("newPassword") || "") });
             state.firstPasswordChange = false; }, "Password changed. Sign in with your new password.");
         } else {
-          await task(async () => { const result = await api("/login", "POST", { username, password });
-            state.token = result.accessToken; state.me = await api("/me"); await refresh(); }, "Signed in.");
+          await task(async () => {
+            const result = await api("/login", "POST", { username, password });
+            if (result.status === "mfa_required" || result.status === "mfa_enrollment") {
+              state.mfaTicket = result.ticket;
+              state.enrollment = result.status === "mfa_enrollment" ?
+                await api("/mfa/enrollment", "POST", { ticket: result.ticket }) : null;
+            } else await finishLogin(result);
+          }, "Continue sign-in.");
         }
       } }, field("Username", "username"), field(change ? "Temporary password" : "Password", "password", "password"),
       change ? field("New password (at least 15 characters)", "newPassword", "password") : null,
       element("button", { type: "submit", class: "btn primary" }, change ? "Change password" : "Sign in")),
       element("hr", { class: "divider" }),
       button(change ? "Back to sign in" : "First sign in with a temporary password", () => renderAuth(!change)),
-      text("p", "Local development console. Company passkey signing is not connected.", "hint")))));
+      text("p", "Sign in to your company vault. Managed passkeys require an approved authenticator and a connected company extension.", "hint")))));
 }
 
 const navigation = [["overview", "Overview"], ["employees", "Employees"],
@@ -132,6 +167,7 @@ function renderShell() {
   const content = element("main", { id: "main", class: "content" }, feedback());
   const page = state.page;
   if (page === "employees" && state.me.role === 1) content.append(employeesPage());
+  else if (page === "policies" && state.me.role === 1) content.append(policiesPage());
   else if (page === "vaults") content.append(vaultsPage());
   else if (page === "credentials") content.append(credentialsPage());
   else if (page === "activity") content.append(activityPage());
@@ -142,15 +178,59 @@ function renderShell() {
       text("div", "COMPANY VAULT", "sidebar-label"), navigationList()), content),
     element("div", { class: "mobile-nav" }, navigationList()));
 }
-function render() { if (state.me) renderShell(); else renderAuth(); }
+async function finishLogin(result) {
+  state.token = result.accessToken;
+  state.mfaTicket = null; state.enrollment = null;
+  state.recoveryCodes = result.recoveryCodes || [];
+  state.me = await api("/me"); await refresh();
+}
+function renderMfa() {
+  const enrolling = state.enrollment !== null;
+  root.replaceChildren(element("div", { class: "auth-shell" }, header(true),
+    element("main", { class: "auth-main" }, element("div", { class: "auth-card" },
+      text("h1", enrolling ? "Set up your authenticator" : "Verify your sign-in"), feedback(),
+      enrolling ? element("div", { class: "stack" },
+        text("p", "In your authenticator app, add an account using a setup key. Choose time-based codes."),
+        element("div", { class: "field" }, element("label", { for: "setup-key" }, "Setup key"),
+          element("input", { id: "setup-key", readonly: "", value: state.enrollment.secret, autocomplete: "off" })),
+        text("p", "Keep this key private. Enter the six-digit code from your authenticator to finish.")) :
+        text("p", "Enter a new code from your authenticator, or a single-use recovery code."),
+      element("form", { class: "stack", onSubmit: async event => {
+        event.preventDefault(); const code = String(new FormData(event.currentTarget).get("code") || "");
+        await task(async () => {
+          const result = await api("/mfa/complete", "POST", { ticket: state.mfaTicket, code });
+          await finishLogin(result);
+        }, "Signed in.");
+      } }, field(enrolling ? "Authenticator code" : "Authenticator or recovery code", "code"),
+        element("button", { type: "submit", class: "btn primary" }, "Verify")),
+      text("p", "Use a fresh code. Repeated failures lock verification for five minutes; then restart sign-in.", "hint"),
+      button("Restart sign-in", () => { clearSession(); state.message = null; render(); })))));
+  root.querySelector('[name="code"]').setAttribute("autocomplete", "one-time-code");
+}
+function renderRecoveryCodes() {
+  root.replaceChildren(element("div", { class: "auth-shell" }, header(true),
+    element("main", { class: "auth-main" }, element("div", { class: "auth-card" },
+      text("h1", "Save your recovery codes"),
+      text("p", "Store these codes securely, separately from your password. Each works once if you lose your authenticator. They are shown only now."),
+      element("textarea", { readonly: "", rows: "10", "aria-label": "Single-use recovery codes", spellcheck: "false" }, state.recoveryCodes.join("\n")),
+      button("I've saved my recovery codes", () => { state.recoveryCodes = []; render(); }, "btn primary")))));
+}
+function render() {
+  if (state.recoveryCodes.length) renderRecoveryCodes();
+  else if (state.me) renderShell();
+  else if (state.mfaTicket) renderMfa();
+  else renderAuth();
+}
 
 function overviewPage() {
   const active = state.employees.filter(e => e.state === 1).length;
   return element("div", {}, pageHead("Company vault", "Manage team access and review organization activity."),
-    element("div", { class: "notice" }, "Managed passkey signing is not connected. The passkey list below contains metadata only."),
+    element("div", { class: "notice" }, state.managedEnabled ?
+      "Central credential testing is enabled. Each operation requires an approved authenticator. Live provider compatibility is unverified." :
+      "Central credential testing is disabled. Metadata records cannot authenticate to a website."),
     element("div", { class: "grid" },
       element("section", { class: "card metric" }, text("span", "Active employees"), text("strong", state.me.role === 1 ? active : "—")),
-      element("section", { class: "card metric" }, text("span", "Company passkey records"), text("strong", state.credentials.length)),
+      element("section", { class: "card metric" }, text("span", "Company passkey records"), text("strong", state.summary?.totalCredentials ?? "—")),
       element("section", { class: "card metric" }, text("span", "Recent actions"), text("strong", state.me.role === 1 ? state.audit.length : "—"))),
     element("section", { class: "card" }, text("h2", "Your access"),
       text("p", `Signed in as ${state.me.username}. Role: ${state.me.role === 1 ? "Administrator" : "Employee"}.`),
@@ -162,6 +242,7 @@ function employeesPage() {
   const body = element("tbody");
   for (const employee of state.employees) {
     const actions = element("div", { class: "actions" });
+    if (employee.state !== 3) actions.append(button("Permissions", () => permissionModal(employee), "btn small"));
     if (employee.state === 1 || employee.state === 2) actions.append(button(employee.state === 1 ? "Suspend" : "Reactivate",
       () => confirmAction(employee.state === 1 ? "Suspend employee" : "Reactivate employee",
         `${employee.username}: this changes access to managed operations.`, async currentPassword => {
@@ -180,18 +261,32 @@ function employeesPage() {
       `${employee.username} will lose access. Their organization passkey records remain.`, async currentPassword => {
         await api(`/employees/${employee.id}/state`, "PATCH", { state: "Removed", currentPassword }); await refresh();
       }, "Employee removed."), "btn small danger"));
+    if (employee.state === 2 && employee.role !== 1) actions.append(button("Reset MFA", () => confirmAction("Reset employee MFA",
+      `${employee.username}: verify their identity first. This removes their authenticator setup and recovery codes and revokes enrolled devices. Reactivation requires new MFA enrollment.`,
+      async currentPassword => { await api(`/employees/${employee.id}/reset-mfa`, "POST", { currentPassword }); await refresh(); },
+      "MFA reset. Employee remains suspended."), "btn small danger"));
     body.append(element("tr", {}, text("td", employee.username), text("td", employee.role === 1 ? "Administrator" : "Employee"),
       element("td", {}, pill(["Invited", "Active", "Suspended", "Removed"][employee.state])), element("td", {}, actions)));
   }
   table.append(body);
   return element("div", {}, pageHead("Employees", "Separate accounts with server-controlled access.",
-    button("Add employee", createEmployee, "btn primary")),
+    element("div", { class: "actions" }, button("Security policies", () => { state.page = "policies"; render(); }),
+      button("Add employee", createEmployee, "btn primary"))),
     element("section", { class: "card" }, element("div", { class: "table-wrap" }, table),
       state.employees.length ? null : text("p", "No employees yet.", "empty")));
 }
 function credentialsPage() {
+  const search = element("input", { name: "search", type: "search", value: state.credentialSearch, maxlength: "320", "aria-label": "Search account or relying party" });
+  const searchForm = element("form", { class: "actions", onSubmit: event => {
+    event.preventDefault(); state.credentialSearch = search.value; state.credentialOffset = 0; task(refresh, "Passkeys refreshed.");
+  } }, search, element("button", { type: "submit", class: "btn" }, "Search"));
+  const previous = button("Previous page", () => task(async () => { state.credentialOffset = Math.max(0, state.credentialOffset - 50); await refresh(); }, "Passkeys refreshed."));
+  previous.disabled = state.credentialOffset === 0;
+  const next = button("Next page", () => task(async () => { state.credentialOffset += 50; await refresh(); }, "Passkeys refreshed."));
+  next.disabled = state.credentials.length < 50 || state.credentialOffset >= 1000000;
   const list = state.credentials.map(credential => element("section", { class: "card slim credential" },
     element("div", {}, text("strong", credential.accountLabel), text("small", credential.relyingPartyId),
+      text("small", credential.hasProtectedKey ? "Protected central key · website registration unverified" : "Metadata only"),
       element("div", { class: "status-line" }, pill(["Pending", "Active", "Disabled", "Quarantined", "Pending deletion", "Deleted"][credential.state]))),
     state.me.role === 1 ? element("div", { class: "actions" },
       button("Assignments", () => assignmentModal(credential), "btn small"),
@@ -199,22 +294,38 @@ function credentialsPage() {
         button("Transfer", () => transferModal(credential), "btn small") : null,
       credential.state === 1 ? button("Disable", () => changeCredentialState(credential, "Disabled"), "btn small danger") : null,
       [2, 3].includes(credential.state) ? button("Enable", () => changeCredentialState(credential, "Active"), "btn small") : null,
+      [2, 3].includes(credential.state) ? button("Request deletion", () => deletionDialog(credential, "request"), "btn small danger") : null,
+      credential.state === 4 ? button("Cancel deletion", () => confirmAction("Cancel local deletion", "The key will remain disabled until explicitly enabled.",
+        async currentPassword => { await api(`/credentials/${credential.id}/deletion`, "POST", { action: "cancel", currentPassword }); await refresh(); }, "Deletion cancelled."), "btn small") : null,
+      credential.state === 4 ? button("Finalize local deletion", () => deletionDialog(credential, "finalize"), "btn small danger") : null,
       credential.state === 1 ? button("Quarantine", () => changeCredentialState(credential, "Quarantined"), "btn small") : null) : null));
   return element("div", {}, pageHead("Passkeys", "Company passkey records and assignments."),
-    element("div", { class: "notice" }, "These records cannot authenticate to PlayStation or Microsoft until a reviewed credential service is connected."),
+    element("div", { class: "toolbar" }, searchForm, element("div", { class: "actions" }, previous, next)),
+    state.credentialAssignee ? element("div", { class: "notice" }, "Showing one employee's vault. ", button("Show all permitted records", () => {
+      state.credentialAssignee = null; state.credentialOffset = 0; task(refresh, "Passkeys refreshed.");
+    }, "btn small")) : null,
+    element("div", { class: "notice" }, "Metadata records contain no signing key. Central keys require an approved authenticator for each operation; website registration and provider compatibility are separately verified."),
     ...list, list.length ? null : element("section", { class: "card empty" }, "No company passkeys are connected yet."));
 }
 function vaultsPage() {
   const cards = state.vaults.map(vault => element("section", { class: "card" },
     text("h2", vault.memberId === state.me.id ? "My vault" : vault.name),
     text("p", `${vault.activeCredentialCount} assigned active passkey records`, "muted"),
-    ...state.credentials.filter(c => c.state === 1 && c.assignedMemberIds.includes(vault.memberId))
-      .map(c => element("p", {}, text("strong", c.accountLabel), ` · ${c.relyingPartyId}`))));
+    button("View assigned passkeys", () => {
+      state.credentialAssignee = vault.memberId; state.credentialOffset = 0; state.credentialSearch = ""; state.page = "credentials";
+      task(refresh, "Vault opened.");
+    })));
   return element("div", {}, pageHead("Vaults", "Passkey assignments visible to your account."),
-    element("div", { class: "notice" }, "Vaults show access assignments. Company passkey signing is not connected."),
+    element("div", { class: "notice" }, state.managedEnabled ?
+      "Vaults show current access assignments. Protected company keys require approval with your registered authenticator." :
+      "Vaults show current access assignments. Managed passkey operations are disabled on this server."),
     ...cards, cards.length ? null : element("section", { class: "card empty" }, "No active vaults are available."));
 }
 function activityPage() {
+  const previous = button("Previous page", () => task(async () => { state.auditOffset = Math.max(0, state.auditOffset - 50); await refresh(); }, "Activity refreshed."));
+  previous.disabled = state.auditOffset === 0;
+  const next = button("Next page", () => task(async () => { state.auditOffset += 50; await refresh(); }, "Activity refreshed."));
+  next.disabled = state.audit.length < 50 || state.auditOffset >= 10000;
   const table = element("table", { class: "table" }, element("thead", {}, element("tr", {},
     ...["When", "Action", "Actor", "Target"].map(label => text("th", label)))));
   table.append(element("tbody", {}, ...state.audit.map(item => element("tr", {},
@@ -222,7 +333,9 @@ function activityPage() {
     text("td", item.actorId === state.me.id ? "You" : state.employees.find(e => e.id === item.actorId)?.username || "Former member"),
     text("td", item.targetId === state.me.id ? "You" : state.employees.find(e => e.id === item.targetId)?.username || "Credential or record")))));
   return element("div", {}, pageHead("Activity", state.me.role === 1 ?
-    "The latest 100 management actions." : "Your recent account and access changes."),
+    "Organization management actions, newest first." : "Your account and access actions, newest first."),
+    element("div", { class: "toolbar" }, text("p", state.audit.length ? `Events ${state.auditOffset + 1}–${state.auditOffset + state.audit.length}` : "No events on this page."),
+      element("div", { class: "actions" }, previous, next)),
     element("section", { class: "card table-wrap" }, table,
       state.audit.length ? null : text("p", "No activity yet.", "empty")));
 }
@@ -240,7 +353,8 @@ function accountPage() {
   form.querySelector('[name="newPassword"]').removeAttribute("required");
   return element("div", {}, pageHead("My account", "Update your username or password."),
     element("section", { class: "card" }, text("h2", "Sign-in details"),
-      text("p", "Changing either value ends your active sessions.", "muted"), form),
+      text("p", "Changing either value ends your active sessions.", "muted"), form,
+      button("Generate new recovery codes", regenerateRecoveryCodes)),
     element("section", { class: "card" }, text("h2", "Active sessions"),
       text("p", "Ending a session signs it out of the company vault. Website sessions are separate.", "muted"),
       button("Refresh sessions", () => task(refresh, "Sessions refreshed.")),
@@ -253,7 +367,131 @@ function accountPage() {
             else await refresh();
           }, "Session ended.");
         }, "btn danger"))),
-      state.sessions.length === 100 ? text("p", "Showing the first 100 active sessions.", "hint") : null));
+      state.sessions.length === 100 ? text("p", "Showing the first 100 active sessions.", "hint") : null),
+    devicesSection(),
+    element("section", { class: "card" }, text("h2", "Browser connection"),
+      text("p", "Sign in here, verify this session with an approved authenticator, then connect the company extension. Keep this tab open for passkey approvals.", "muted"),
+      state.managedEnabled && state.sessions.some(s => s.isCurrent && s.deviceId) ?
+        button("Connect company extension", () => window.postMessage({ source: "SPRE_PORTAL", kind: "connect", token: state.token }, location.origin)) :
+        text("p", "A verified authenticator session and enabled central credential testing are required.", "hint")));
+}
+
+function devicesSection() {
+  return element("section", { class: "card" }, text("h2", "Approved authenticators"),
+    text("p", "Enroll an authenticator for this company server, then ask your administrator to approve it. Syncable credentials cannot be approved as device identity.", "muted"),
+    state.devicesAvailable ? button("Enroll authenticator", registerAuthenticator) :
+      text("p", "Enrollment becomes available on the configured HTTPS server.", "hint"),
+    ...state.devices.map(device => element("div", { class: "toolbar" }, element("div", {},
+      text("strong", device.name), text("p", `${["Pending approval", "Approved", "Revoked"][device.state]}${device.backupEligible ? " · syncable" : ""}`, "muted")),
+      element("div", { class: "actions" },
+        device.memberId === state.me.id && device.state === 1 ? button("Verify this session", () => task(async () => {
+          const options = await api(`/devices/${device.id}/binding/options`, "POST");
+          const credential = await navigator.credentials.get({ publicKey: browserOptions(options.publicKey) });
+          if (!credential) throw new Error("Authenticator verification cancelled.");
+          await api("/devices/binding/complete", "POST", { ceremonyId: options.ceremonyId, credential: serializeCredential(credential) });
+          await refresh();
+        }, "Session linked to approved authenticator.")) : null,
+        state.me.role === 1 && device.state === 0 && !device.backupEligible ? button("Approve", () => deviceState(device, 1)) : null,
+        state.me.role === 1 && device.state !== 2 ? button("Revoke", () => deviceState(device, 2), "btn danger") : null))),
+    state.devices.length ? null : text("p", "No authenticators enrolled.", "hint"));
+}
+function regenerateRecoveryCodes() {
+  const form = element("form", { class: "stack", onSubmit: async event => {
+    event.preventDefault(); const data = new FormData(event.currentTarget); dialog.closeDialog();
+    await task(async () => {
+      const result = await api("/me/recovery-codes", "POST", { currentPassword: String(data.get("currentPassword")), code: String(data.get("code")) });
+      state.recoveryCodes = result.recoveryCodes;
+    }, "New recovery codes generated. Previous codes no longer work.");
+  } }, field("Current password", "currentPassword", "password"), field("Fresh authenticator or recovery code", "code"),
+    text("p", "Use a different code from the one used to sign in. All previous recovery codes will be invalidated.", "hint"),
+    element("button", { type: "submit", class: "btn primary" }, "Generate recovery codes"));
+  const dialog = modal("Replace recovery codes", "Save the new codes securely. They will be shown once.", form, []);
+}
+function permissionModal(employee) {
+  const permission = state.permissions.find(p => p.memberId === employee.id) || { canRegister: true, canUse: true };
+  const register = element("input", { type: "checkbox" }); register.checked = permission.canRegister;
+  const use = element("input", { type: "checkbox" }); use.checked = permission.canUse;
+  const password = field("Your current password", "currentPassword", "password");
+  const dialog = modal("Employee permissions", `${employee.username}: controls managed passkey operations. Administrator rights follow the account role.`,
+    element("div", { class: "stack" }, element("label", {}, register, " Create company passkeys"),
+      element("label", {}, use, " Use assigned company passkeys"), password),
+    [button("Save permissions", () => {
+      const currentPassword = password.querySelector("input").value;
+      if (!currentPassword) { password.querySelector("input").focus(); return; }
+      dialog.closeDialog(); task(async () => { await api(`/managed/permissions/${employee.id}`, "PUT", {
+        canRegister: register.checked, canUse: use.checked, currentPassword }); await refresh(); }, "Permissions updated.");
+    }, "btn primary")]);
+}
+function policiesPage() {
+  return element("div", {}, pageHead("Security policies", "Allow exact website origins only for company-authorized accounts.",
+    button("Back to employees", () => { state.page = "employees"; render(); })),
+    element("section", { class: "card" }, text("h2", "Approved relying parties"),
+      text("p", "A rule permits the named RP ID and exact HTTPS origin. It does not prove that the provider supports central credentials.", "muted"),
+      button("Add website rule", addRule),
+      ...state.rules.map(rule => element("div", { class: "toolbar" }, element("p", {}, text("strong", rule.relyingPartyId), ` · ${rule.origin}`),
+        button("Remove rule", () => confirmAction("Remove website rule", `${rule.origin}: future managed operations will be denied.`,
+          async currentPassword => { await api("/managed/rules", "POST", { ...rule, enabled: false, companyAccountsAcknowledged: false, currentPassword }); await refresh(); },
+          "Website rule removed."), "btn danger"))),
+      state.rules.length ? null : text("p", "No websites are approved for managed credentials.", "hint")));
+}
+function addRule() {
+  const acknowledgment = element("input", { type: "checkbox", required: "", name: "authorized" });
+  const form = element("form", { class: "stack", onSubmit: async event => {
+    event.preventDefault(); const data = new FormData(event.currentTarget); dialog.closeDialog();
+    await task(async () => { await api("/managed/rules", "POST", {
+      relyingPartyId: String(data.get("rpId")), origin: String(data.get("origin")), enabled: true,
+      companyAccountsAcknowledged: acknowledgment.checked, currentPassword: String(data.get("currentPassword")) }); await refresh(); }, "Website rule added.");
+  } }, field("RP ID", "rpId"), field("Exact HTTPS origin", "origin", "url"),
+    element("label", {}, acknowledgment, " These accounts are company-owned or authorized for company management."),
+    field("Your current password", "currentPassword", "password"), element("button", { type: "submit", class: "btn primary" }, "Add rule"));
+  const dialog = modal("Approve website", "Use the RP ID and origin from the validated website request. Avoid broad rules.", form, []);
+}
+function deviceState(device, newState) {
+  confirmAction(newState === 1 ? "Approve authenticator" : "Revoke authenticator",
+    `${device.name}: ${newState === 1 ? "allow session verification" : "end linked company sessions and cancel pending verification"}.`,
+    async currentPassword => { await api(`/devices/${device.id}/state`, "PATCH", { state: newState, currentPassword }); await refresh(); },
+    "Authenticator state updated.");
+}
+function registerAuthenticator() {
+  if (!navigator.credentials?.create) { show("This browser does not support authenticator enrollment.", true); return; }
+  const form = element("form", { class: "stack", onSubmit: async event => {
+    event.preventDefault(); const data = new FormData(event.currentTarget); dialog.closeDialog();
+    await task(async () => {
+      const options = await api("/devices/registration/options", "POST", {
+        name: String(data.get("deviceName")), currentPassword: String(data.get("currentPassword")) });
+      const credential = await navigator.credentials.create({ publicKey: browserOptions(options.publicKey) });
+      if (!credential) throw new Error("Authenticator enrollment cancelled.");
+      await api("/devices/registration/complete", "POST", { ceremonyId: options.ceremonyId, credential: serializeCredential(credential) });
+      await refresh();
+    }, "Authenticator enrolled and awaiting administrator approval.");
+  } }, field("Authenticator label", "deviceName"), field("Current password", "currentPassword", "password"),
+    element("button", { type: "submit", class: "btn primary" }, "Continue enrollment"));
+  const dialog = modal("Enroll authenticator", "Use a platform authenticator or security key with user verification.", form, []);
+}
+function fromBase64Url(value) {
+  const encoded = value.replace(/-/g, "+").replace(/_/g, "/");
+  return Uint8Array.from(atob(encoded.padEnd(Math.ceil(encoded.length / 4) * 4, "=")), character => character.charCodeAt(0));
+}
+function toBase64Url(value) {
+  return btoa(Array.from(new Uint8Array(value), byte => String.fromCharCode(byte)).join(""))
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function browserOptions(options) {
+  const result = { ...options, challenge: fromBase64Url(options.challenge) };
+  if (options.user) result.user = { ...options.user, id: fromBase64Url(options.user.id) };
+  for (const key of ["allowCredentials", "excludeCredentials"]) if (options[key])
+    result[key] = options[key].map(item => ({ ...item, id: fromBase64Url(item.id) }));
+  return result;
+}
+function serializeCredential(credential) {
+  const response = credential.response;
+  const result = { id: credential.id, rawId: toBase64Url(credential.rawId), type: credential.type,
+    clientExtensionResults: credential.getClientExtensionResults(), response: { clientDataJSON: toBase64Url(response.clientDataJSON) } };
+  if (response.attestationObject) Object.assign(result.response, {
+    attestationObject: toBase64Url(response.attestationObject), transports: response.getTransports?.() || [] });
+  else Object.assign(result.response, { authenticatorData: toBase64Url(response.authenticatorData), signature: toBase64Url(response.signature),
+    userHandle: response.userHandle ? toBase64Url(response.userHandle) : null });
+  return result;
 }
 
 function modal(title, description, content, actions) {
@@ -313,6 +551,20 @@ function changeCredentialState(credential, newState) {
     async currentPassword => { await api(`/credentials/${credential.id}/state`, "PATCH", { state: newState, currentPassword }); await refresh(); },
     "Credential state updated.");
 }
+function deletionDialog(credential, action) {
+  const acknowledgment = element("input", { type: "checkbox", required: "" });
+  const form = element("form", { class: "stack", onSubmit: async event => {
+    event.preventDefault(); const data = new FormData(event.currentTarget); dialog.closeDialog();
+    await task(async () => { await api(`/credentials/${credential.id}/deletion`, "POST", {
+      action, currentPassword: String(data.get("currentPassword")), confirmationLabel: String(data.get("confirmationLabel") || ""),
+      alternativeAccessAcknowledged: acknowledgment.checked }); await refresh(); }, action === "request" ? "Deletion requested. The seven-day retention period has started." : "Local key deleted; metadata retained.");
+  } }, text("p", "Deletion removes the key from this server after a seven-day retention period. It does not remove the website's registered passkey or existing website sessions. Encrypted backups may retain older key material.", "hint"),
+    credential.deletionAvailableAtUtc ? text("p", `Deletion available after ${new Date(credential.deletionAvailableAtUtc).toLocaleString()}.`) : null,
+    element("label", {}, acknowledgment, " I verified alternative account access/recovery, or intentionally accept loss of access."),
+    action === "finalize" ? field(`Type the account label: ${credential.accountLabel}`, "confirmationLabel") : null,
+    field("Your current password", "currentPassword", "password"), element("button", { type: "submit", class: "btn danger" }, action === "request" ? "Request deletion" : "Delete local key"));
+  const dialog = modal("Local credential deletion", credential.accountLabel, form, []);
+}
 function assignmentModal(credential) {
   const checks = state.employees.filter(e => e.state === 1 || credential.assignedMemberIds.includes(e.id)).map(employee => {
     const input = element("input", { type: "checkbox", value: employee.id });
@@ -321,7 +573,7 @@ function assignmentModal(credential) {
   });
   const list = element("div", { class: "check-list" }, ...checks);
   const passwordField = field("Your current password", "currentPassword", "password");
-  const dialog = modal("Manage assignments", `Choose who may use ${credential.accountLabel} once company signing is available.`,
+  const dialog = modal("Manage assignments", `Choose who may use ${credential.accountLabel} through the company service. Metadata-only records cannot sign in.`,
     element("div", { class: "stack" }, list, passwordField),
     [button("Save assignments", () => { const selected = [...list.querySelectorAll("input:checked")].map(input => input.value);
       const currentPassword = passwordField.querySelector("input").value;
@@ -356,3 +608,62 @@ function transferModal(credential) {
 }
 
 render();
+
+const portalRequests = new Map();
+window.addEventListener("message", event => {
+  if (event.source !== window || event.origin !== location.origin || event.data?.source !== "SPRE_EXTENSION") return;
+  const message = event.data;
+  if (message.kind === "connected") { show("Company extension connected. Keep this tab open for approvals."); return; }
+  if (message.kind === "connection_error") { show("Extension connection failed. Check its company policy and verify this session with an approved authenticator.", true); return; }
+  if (message.kind === "cancel" && typeof message.requestId === "string") { portalRequests.get(message.requestId)?.abort(); return; }
+  if (!["choose", "approve"].includes(message.kind) || typeof message.requestId !== "string" || message.requestId.length > 80) return;
+  void handlePortalRequest(message);
+});
+
+async function handlePortalRequest(message) {
+  let replied = false;
+  const reply = payload => {
+    if (replied) return;
+    replied = true;
+    window.postMessage({ source: "SPRE_PORTAL", kind: "reply", requestId: message.requestId, ...payload }, location.origin);
+  };
+  if (!state.me || !state.managedEnabled || state.busy || portalRequests.has(message.requestId)) { reply({ error: "unavailable" }); return; }
+  const controller = new AbortController(); portalRequests.set(message.requestId, controller);
+  state.busy = true; root.setAttribute("aria-busy", "true");
+  root.querySelectorAll("button").forEach(node => { node.disabled = true; });
+  try {
+    if (message.kind === "choose") {
+      if (!Array.isArray(message.candidates) || message.candidates.length < 1 || message.candidates.length > 100) throw new Error("Invalid candidate list.");
+      const choices = message.candidates.filter(candidate => typeof candidate.id === "string" && typeof candidate.userName === "string" &&
+        candidate.userName.length <= 320 && typeof candidate.relyingPartyId === "string");
+      if (choices.length !== message.candidates.length) throw new Error("Invalid candidate list.");
+      const id = await portalChoice("Choose company passkey", "Choose an eligible assigned account for this request.",
+        choices.map(candidate => [candidate.id, `${candidate.userName} · ${candidate.relyingPartyId}`]), controller.signal);
+      reply({ result: { id } });
+    } else {
+      if (typeof message.operationId !== "string" || !/^[0-9a-f-]{36}$/i.test(message.operationId)) throw new Error("Invalid operation.");
+      const operation = await api(`/managed/operations/${message.operationId}`, "GET", undefined, controller.signal);
+      await portalChoice(operation.registration ? "Approve company passkey creation" : "Approve company sign-in",
+        `${operation.accountLabel} · ${operation.relyingPartyId}\nWebsite: ${operation.origin}`,
+        [["approve", "Continue with authenticator"]], controller.signal);
+      const credential = await navigator.credentials.get({ publicKey: browserOptions(operation.approval.publicKey), signal: controller.signal });
+      if (!credential || controller.signal.aborted) throw new Error("Operation cancelled.");
+      const result = await api(`/managed/operations/${message.operationId}/complete`, "POST", { proof: serializeCredential(credential) }, controller.signal);
+      reply({ result });
+      await refresh();
+    }
+  } catch { reply({ error: "cancelled_or_denied" }); }
+  finally { portalRequests.delete(message.requestId); state.busy = false; root.removeAttribute("aria-busy"); render(); }
+}
+function portalChoice(title, description, choices, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) { reject(new Error("Cancelled.")); return; }
+    let chosen = false;
+    const dialog = modal(title, description, element("div", { class: "stack" }), choices.map(([id, label]) =>
+      button(label, () => { chosen = true; dialog.closeDialog(); resolve(id); }, "btn primary")));
+    const close = dialog.closeDialog;
+    const abort = () => dialog.closeDialog();
+    dialog.closeDialog = () => { signal.removeEventListener("abort", abort); close(); if (!chosen) reject(new Error("Cancelled.")); };
+    signal.addEventListener("abort", abort, { once: true });
+  });
+}

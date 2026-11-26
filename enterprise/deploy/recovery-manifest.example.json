@@ -1,0 +1,7 @@
+{
+  "databasePath": "/data/spre.db",
+  "keyRingPath": "/keys",
+  "protectionCertificatePath": "/run/secrets/protection.pfx",
+  "protectionCertificatePasswordFile": "/run/secrets/protection-password",
+  "publicOrigin": "https://vault.example.test:8443"
+}

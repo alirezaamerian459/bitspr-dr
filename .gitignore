@@ -6,3 +6,10 @@ node_modules/
 *.db
 *.db-wal
 *.db-shm
+*.pfx
+*.pem
+*.key
+*.sprebundle
+.env
+enterprise/deploy/*.env
+enterprise/deploy/secrets/
