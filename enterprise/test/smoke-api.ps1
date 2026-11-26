@@ -41,6 +41,10 @@ try {
     $employeeLogin = Invoke-RestMethod "$base/api/v1/login" -Method Post -ContentType 'application/json' -Body (
         @{ username = 'smoke-employee'; password = $employeeNewPassword } | ConvertTo-Json)
     $employeeHeaders = @{ Authorization = 'Bearer ' + $employeeLogin.accessToken }
+    $adminVaults = @(Invoke-RestMethod "$base/api/v1/vaults" -Headers $adminHeaders)
+    $employeeVaults = @(Invoke-RestMethod "$base/api/v1/vaults" -Headers $employeeHeaders)
+    if ($adminVaults[0].Count -ne 2 -or $employeeVaults[0].Count -ne 1 -or
+        $employeeVaults[0].memberId -ne $employee.id) { throw 'Vault isolation mismatch.' }
     try { Invoke-WebRequest "$base/api/v1/employees" -Headers $employeeHeaders | Out-Null;
         throw 'Employee gained admin access.' }
     catch [Microsoft.PowerShell.Commands.HttpResponseException] {
@@ -60,7 +64,7 @@ try {
     catch [Microsoft.PowerShell.Commands.HttpResponseException] {
         if ([int]$_.Exception.Response.StatusCode -ne 401) { throw }
     }
-    Write-Output 'SPRE HTTP smoke passed: dashboard, admin identity, onboarding, employee denial, admin reauthentication, suspension.'
+    Write-Output 'SPRE HTTP smoke passed: dashboard, admin identity, onboarding, vault isolation, employee denial, admin reauthentication, suspension.'
 }
 finally {
     if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
