@@ -9,6 +9,7 @@ public sealed record EmployeeView(Guid Id, string Username, MemberRole Role, Mem
 public sealed record CredentialView(Guid Id, string RelyingPartyId, string AccountLabel,
     CredentialState State, Guid CreatorId, IReadOnlyList<Guid> AssignedMemberIds);
 public sealed record AuditView(Guid Id, Guid ActorId, Guid TargetId, string Action, string Result, DateTimeOffset OccurredAtUtc);
+public sealed record VirtualVaultView(Guid MemberId, string Name, int ActiveCredentialCount);
 
 /// <summary>Organization-scoped management. Actor IDs must come from resolved server sessions.</summary>
 public sealed class OrganizationManagementService(
@@ -68,6 +69,23 @@ public sealed class OrganizationManagementService(
         return await database.Assignments.AsNoTracking().AnyAsync(a =>
             a.OrganizationId == actor.OrganizationId && a.CredentialId == credentialId &&
             a.MemberId == actor.Id);
+    }
+
+    public async Task<IReadOnlyList<VirtualVaultView>> ListVirtualVaultsAsync(Guid actorId)
+    {
+        var actor = await RequireActiveAsync(actorId);
+        var isAdmin = actor.Role == (int)MemberRole.Administrator;
+        var members = await database.Members.AsNoTracking().Where(m =>
+            m.OrganizationId == actor.OrganizationId && m.State == (int)MemberState.Active &&
+            (isAdmin || m.Id == actor.Id)).OrderBy(m => m.Username).ToListAsync();
+        var assigned = await database.Assignments.AsNoTracking().Where(a =>
+            a.OrganizationId == actor.OrganizationId &&
+            database.Credentials.Any(c => c.Id == a.CredentialId &&
+                c.OrganizationId == actor.OrganizationId && c.State == (int)CredentialState.Active))
+            .GroupBy(a => a.MemberId).Select(g => new { MemberId = g.Key, Count = g.Count() })
+            .ToListAsync();
+        return members.Select(m => new VirtualVaultView(m.Id, m.Username,
+            assigned.FirstOrDefault(a => a.MemberId == m.Id)?.Count ?? 0)).ToArray();
     }
 
     public async Task<EmployeeView> ChangeEmployeeStateAsync(Guid actorId, Guid targetId, MemberState state)

@@ -1,7 +1,7 @@
 "use strict";
 
 const root = document.getElementById("app");
-const state = { token: null, me: null, page: "overview", employees: [], credentials: [], audit: [], message: null };
+const state = { token: null, me: null, page: "overview", employees: [], credentials: [], vaults: [], audit: [], message: null };
 
 function element(tag, attributes = {}, ...children) {
   const node = document.createElement(tag);
@@ -57,6 +57,7 @@ async function task(work, success) {
 async function refresh() {
   if (!state.me) return;
   state.credentials = await api("/credentials");
+  state.vaults = await api("/vaults");
   if (state.me.role === 1) {
     [state.employees, state.audit] = await Promise.all([api("/employees"), api("/audit")]);
   } else {
@@ -105,7 +106,7 @@ function renderAuth(change = false) {
 }
 
 const navigation = [["overview", "Overview"], ["employees", "Employees"],
-  ["credentials", "Passkeys"], ["activity", "Activity"], ["account", "My account"]];
+  ["vaults", "Vaults"], ["credentials", "Passkeys"], ["activity", "Activity"], ["account", "My account"]];
 function navigationList() {
   const items = navigation.filter(([page]) => state.me.role === 1 || page !== "employees");
   return element("nav", { "aria-label": "Main navigation" }, ...items.map(item =>
@@ -119,6 +120,7 @@ function renderShell() {
   const content = element("main", { id: "main", class: "content" }, feedback());
   const page = state.page;
   if (page === "employees" && state.me.role === 1) content.append(employeesPage());
+  else if (page === "vaults") content.append(vaultsPage());
   else if (page === "credentials") content.append(credentialsPage());
   else if (page === "activity") content.append(activityPage());
   else if (page === "account") content.append(accountPage());
@@ -187,6 +189,16 @@ function credentialsPage() {
   return element("div", {}, pageHead("Passkeys", "Company passkey records and assignments."),
     element("div", { class: "notice" }, "These records cannot authenticate to PlayStation or Microsoft until a reviewed credential service is connected."),
     ...list, list.length ? null : element("section", { class: "card empty" }, "No company passkeys are connected yet."));
+}
+function vaultsPage() {
+  const cards = state.vaults.map(vault => element("section", { class: "card" },
+    text("h2", vault.memberId === state.me.id ? "My vault" : vault.name),
+    text("p", `${vault.activeCredentialCount} assigned active passkey records`, "muted"),
+    ...state.credentials.filter(c => c.state === 1 && c.assignedMemberIds.includes(vault.memberId))
+      .map(c => element("p", {}, text("strong", c.accountLabel), ` · ${c.relyingPartyId}`))));
+  return element("div", {}, pageHead("Vaults", "Passkey assignments visible to your account."),
+    element("div", { class: "notice" }, "Vaults show access assignments. Company passkey signing is not connected."),
+    ...cards, cards.length ? null : element("section", { class: "card empty" }, "No active vaults are available."));
 }
 function activityPage() {
   const table = element("table", { class: "table" }, element("thead", {}, element("tr", {},

@@ -68,6 +68,11 @@ db.Credentials.Add(new CredentialRow { Id = credentialId, OrganizationId = orgId
     RelyingPartyId = "example.test", AccountLabel = "Synthetic passkey", State = (int)CredentialState.Active });
 await db.SaveChangesAsync();
 await management.SetAssignmentAsync(ceoId, credentialId, member.Id, true);
+Check((await management.ListVirtualVaultsAsync(ceoId)).Single(v => v.MemberId == member.Id).ActiveCredentialCount == 1,
+    "admin sees employee vault assignment count");
+Check((await management.ListVirtualVaultsAsync(member.Id)).Count == 1 &&
+    (await management.ListVirtualVaultsAsync(member.Id)).Single().MemberId == member.Id,
+    "employee sees only own vault");
 Check(await management.CanUseCredentialAsync(member.Id, credentialId), "assigned employee can use active credential");
 Check((await management.ListCredentialsAsync(member.Id)).Single().Id == credentialId,
     "employee sees assigned active credential metadata");
@@ -77,6 +82,8 @@ Check((await management.ListCredentialsAsync(member.Id)).Count == 0,
     "disabled credential hidden from employee");
 await management.SetCredentialStateAsync(ceoId, credentialId, CredentialState.Active);
 await management.SetAssignmentAsync(ceoId, credentialId, member.Id, false);
+Check((await management.ListVirtualVaultsAsync(member.Id)).Single().ActiveCredentialCount == 0,
+    "unassigned credential removed from employee vault");
 Check(!await management.CanUseCredentialAsync(member.Id, credentialId), "unassigned employee cannot use credential");
 Check((await management.ListCredentialsAsync(member.Id)).Count == 0,
     "unassigned credential hidden from employee");
@@ -107,6 +114,8 @@ db.Members.Add(new MemberRow { Id = otherMemberId, OrganizationId = otherOrgId,
     Username = "outsider", PasswordHash = "synthetic-hash", Role = (int)MemberRole.Employee,
     State = (int)MemberState.Active });
 await db.SaveChangesAsync();
+Check(!(await management.ListVirtualVaultsAsync(ceoId)).Any(v => v.MemberId == otherMemberId),
+    "other organization vault hidden");
 Check(!await management.CanUseCredentialAsync(otherMemberId, credentialId), "other organization cannot use credential");
 try
 {
@@ -134,7 +143,7 @@ try
     throw new Exception("employee gained admin rights");
 }
 catch (UnauthorizedAccessException) { }
-Console.WriteLine("SPRE application checks passed (36 assertions).");
+Console.WriteLine("SPRE application checks passed (40 assertions).");
 
 static void Check(bool condition, string name)
 {

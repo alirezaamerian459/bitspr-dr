@@ -197,6 +197,13 @@ app.MapGet("/api/v1/credentials/{id:guid}/access", async (HttpContext context, G
         ? Results.Ok(new { allowed = true }) : Results.NotFound();
 });
 
+app.MapGet("/api/v1/vaults", async (HttpContext context, SessionService sessions,
+    OrganizationManagementService management) =>
+{
+    var actor = await ResolveActor(context, sessions);
+    return actor is null ? Results.Unauthorized() : Results.Ok(await management.ListVirtualVaultsAsync(actor.Id));
+});
+
 app.MapPost("/api/v1/credentials/{id:guid}/assignments/{memberId:guid}", async (
     HttpContext context, Guid id, Guid memberId, AssignmentRequest request, SessionService sessions,
     OrganizationManagementService management) =>
