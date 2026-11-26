@@ -121,6 +121,15 @@ public sealed class OrganizationManagementService(
         await database.SaveChangesAsync();
     }
 
+    public async Task RevokeEmployeeSessionsAsync(Guid actorId, Guid targetId)
+    {
+        var actor = await RequireAdministratorAsync(actorId);
+        var target = await RequireMemberInOrganizationAsync(actor.OrganizationId, targetId);
+        await sessions.RevokeMemberAsync(target.Id);
+        AddAudit(actor, target.Id, "employee.sessions_revoked");
+        await database.SaveChangesAsync();
+    }
+
     public async Task<EmployeeView> ChangeOwnCredentialsAsync(Guid actorId, string currentPassword,
         string username, string newPassword)
     {

@@ -157,6 +157,10 @@ function employeesPage() {
       () => confirmAction("Change employee role", `${employee.username} will ${employee.role === 1 ? "lose" : "gain"} administrator access. Active sessions will end.`, async currentPassword => {
         await api(`/employees/${employee.id}/role`, "PATCH", { role: employee.role === 1 ? "Employee" : "Administrator", currentPassword });
         await refresh(); }, "Role updated."), "btn small"));
+    if (employee.state === 1) actions.append(button("End sessions", () => confirmAction(
+      "End employee sessions", `${employee.username} will need to sign in again to the company vault.`,
+      async currentPassword => { await api(`/employees/${employee.id}/revoke-sessions`, "POST", { currentPassword });
+        await refresh(); }, "Enterprise sessions ended."), "btn small"));
     if (employee.role !== 1 && employee.state !== 3) actions.append(button("Reset password", () => resetPassword(employee), "btn small"));
     if (employee.state === 2) actions.append(button("Remove", () => confirmAction("Remove employee",
       `${employee.username} will lose access. Their organization passkey records remain.`, async currentPassword => {

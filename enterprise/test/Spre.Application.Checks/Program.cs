@@ -58,6 +58,11 @@ Check(await sessions.ResolveAsync(newSession) is null, "suspension revokes sessi
 await management.ChangeEmployeeStateAsync(ceoId, member.Id, MemberState.Active);
 Check((await management.ListEmployeesAsync(ceoId)).Single(e => e.Id == member.Id).State == MemberState.Active,
     "reactivation restores identity");
+var revocableSession = await sessions.CreateAsync(member.Id);
+await management.RevokeEmployeeSessionsAsync(ceoId, member.Id);
+Check(await sessions.ResolveAsync(revocableSession) is null, "admin ends employee sessions");
+Check(db.Members.Single(m => m.Id == member.Id).State == (int)MemberState.Active,
+    "ending sessions does not suspend employee");
 var credentialId = Guid.NewGuid();
 db.Credentials.Add(new CredentialRow { Id = credentialId, OrganizationId = orgId, CreatorId = ceoId,
     RelyingPartyId = "example.test", AccountLabel = "Synthetic passkey", State = (int)CredentialState.Active });
@@ -129,7 +134,7 @@ try
     throw new Exception("employee gained admin rights");
 }
 catch (UnauthorizedAccessException) { }
-Console.WriteLine("SPRE application checks passed (34 assertions).");
+Console.WriteLine("SPRE application checks passed (36 assertions).");
 
 static void Check(bool condition, string name)
 {

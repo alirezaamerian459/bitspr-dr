@@ -157,6 +157,18 @@ app.MapPost("/api/v1/employees/{id:guid}/reset-password", async (HttpContext con
     catch (ArgumentException) { return Results.BadRequest(new { error = "invalid_input" }); }
 });
 
+app.MapPost("/api/v1/employees/{id:guid}/revoke-sessions", async (HttpContext context, Guid id,
+    AdminPasswordRequest request, SessionService sessions, OrganizationManagementService management) =>
+{
+    var actor = await ResolveActor(context, sessions);
+    if (actor is null) return Results.Unauthorized();
+    if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+    if (!await management.VerifyAdministratorPasswordAsync(actor.Id, request.CurrentPassword))
+        return Results.BadRequest(new { error = "invalid_password" });
+    try { await management.RevokeEmployeeSessionsAsync(actor.Id, id); return Results.NoContent(); }
+    catch (KeyNotFoundException) { return Results.NotFound(); }
+});
+
 app.MapPut("/api/v1/me/profile", async (HttpContext context, ChangeProfileRequest request,
     SessionService sessions, OrganizationManagementService management) =>
 {
@@ -286,3 +298,4 @@ internal sealed record ResetPasswordRequest(string TemporaryPassword, string Cur
 internal sealed record ChangeProfileRequest(string CurrentPassword, string Username, string? NewPassword);
 internal sealed record ChangeCredentialStateRequest(string State, string CurrentPassword);
 internal sealed record AssignmentRequest(bool Assigned, string CurrentPassword);
+internal sealed record AdminPasswordRequest(string CurrentPassword);
