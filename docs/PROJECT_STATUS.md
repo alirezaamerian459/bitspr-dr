@@ -2,6 +2,8 @@
 
 ## Enterprise track, 2026-11-26
 
+Central credential research follow-up: an isolated synthetic WebAuthn assertion program passes eight checks for ES256 signing and RP/origin/challenge/tamper rejection. It is intentionally disconnected from the API and extension. Trusted user presence/verification, registration, device identity, protected key custody, provider compatibility and independent review remain unresolved; no real central passkey can be registered or used.
+
 Latest implementation follow-up: malformed login identifiers now deny cleanly; an encrypted SQLite snapshot/restore development tool and six synthetic checks were added. The application suite now passes 44 assertions. Backup tooling has a temporary plaintext-file limitation and is not a production recovery program. Central credential custody, extension integration, MFA, provider tests and security review remain open.
 
 An [independent security review package](../reports/enterprise-security-review-package-2026-11-26.md) now identifies assets, trust-boundary questions, current evidence and required reviewer outputs. The local Strix executable and Docker daemon are unavailable, so no automated independent scan was performed.

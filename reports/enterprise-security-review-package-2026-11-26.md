@@ -34,6 +34,7 @@ Determine whether a server-held organizational authenticator can be added while 
 - Resolver targeted Jest suite: five tests passed for exact selection and safe ambiguity/no-match outcomes.
 - Live provider compatibility, authenticated dashboard accessibility, remote deployment, MFA, device enforcement, and central key custody have not been tested.
 - Automated Strix run unavailable locally: `strix` is not installed and Docker daemon is unavailable. No cloud source upload or external scan was performed.
+- `enterprise/research/Spre.WebAuthn.Proof` passed eight synthetic assertion checks. It has no network endpoint, stored key, registration flow, trusted presence/verification proof, or provider test. Review whether and how a real browser ceremony and device can be bound to a server-held key before reusing any of its mechanics.
 
 ## Reviewer deliverables requested
 
