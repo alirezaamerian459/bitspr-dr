@@ -195,6 +195,34 @@ public sealed class OrganizationManagementService(
         }
     }
 
+    public async Task TransferAssignmentAsync(Guid actorId, Guid credentialId, Guid fromMemberId, Guid toMemberId)
+    {
+        if (fromMemberId == toMemberId) throw new ArgumentException("Source and destination must differ.");
+        var actor = await RequireAdministratorAsync(actorId);
+        var credential = await database.Credentials.AsNoTracking().SingleOrDefaultAsync(c =>
+            c.Id == credentialId && c.OrganizationId == actor.OrganizationId) ?? throw new KeyNotFoundException();
+        await RequireMemberInOrganizationAsync(actor.OrganizationId, fromMemberId);
+        var destination = await RequireMemberInOrganizationAsync(actor.OrganizationId, toMemberId);
+        if (credential.State != (int)CredentialState.Active ||
+            destination.State != (int)MemberState.Active)
+            throw new InvalidOperationException("Transfer requires active credential and destination.");
+        await using var transaction = await database.Database.BeginTransactionAsync();
+        var sourceAssignment = await database.Assignments.SingleOrDefaultAsync(a =>
+            a.OrganizationId == actor.OrganizationId && a.CredentialId == credentialId &&
+            a.MemberId == fromMemberId);
+        if (sourceAssignment is null) throw new InvalidOperationException("Source assignment changed.");
+        if (await database.Assignments.AnyAsync(a => a.OrganizationId == actor.OrganizationId &&
+            a.CredentialId == credentialId && a.MemberId == toMemberId))
+            throw new InvalidOperationException("Destination already assigned.");
+        database.Assignments.Remove(sourceAssignment);
+        await database.SaveChangesAsync();
+        database.Assignments.Add(new AssignmentRow { OrganizationId = actor.OrganizationId,
+            CredentialId = credentialId, MemberId = toMemberId });
+        AddAudit(actor, credentialId, "credential.transfer");
+        await database.SaveChangesAsync();
+        await transaction.CommitAsync();
+    }
+
     public async Task<CredentialView> SetCredentialStateAsync(Guid actorId, Guid credentialId, CredentialState state)
     {
         if (state is not (CredentialState.Active or CredentialState.Disabled or CredentialState.Quarantined))

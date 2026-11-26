@@ -73,6 +73,24 @@ Check((await management.ListVirtualVaultsAsync(ceoId)).Single(v => v.MemberId ==
 Check((await management.ListVirtualVaultsAsync(member.Id)).Count == 1 &&
     (await management.ListVirtualVaultsAsync(member.Id)).Single().MemberId == member.Id,
     "employee sees only own vault");
+var secondMemberId = Guid.NewGuid();
+db.Members.Add(new MemberRow { Id = secondMemberId, OrganizationId = orgId,
+    Username = "bob", PasswordHash = "synthetic-hash", Role = (int)MemberRole.Employee,
+    State = (int)MemberState.Active });
+await db.SaveChangesAsync();
+await management.TransferAssignmentAsync(ceoId, credentialId, member.Id, secondMemberId);
+Check(!await management.CanUseCredentialAsync(member.Id, credentialId) &&
+    await management.CanUseCredentialAsync(secondMemberId, credentialId), "transfer atomically changes access");
+try
+{
+    await management.TransferAssignmentAsync(ceoId, credentialId, member.Id, ceoId);
+    throw new Exception("stale source transfer succeeded");
+}
+catch (InvalidOperationException) { }
+Check(!await management.CanUseCredentialAsync(ceoId, Guid.NewGuid()) &&
+    await management.CanUseCredentialAsync(secondMemberId, credentialId), "stale transfer leaves destination intact");
+await management.TransferAssignmentAsync(ceoId, credentialId, secondMemberId, member.Id);
+Check(await management.CanUseCredentialAsync(member.Id, credentialId), "transfer restores original assignment");
 Check(await management.CanUseCredentialAsync(member.Id, credentialId), "assigned employee can use active credential");
 Check((await management.ListCredentialsAsync(member.Id)).Single().Id == credentialId,
     "employee sees assigned active credential metadata");
@@ -135,7 +153,7 @@ try
     throw new Exception("last administrator demoted");
 }
 catch (InvalidOperationException) { }
-Check((await management.ListEmployeesAsync(ceoId)).Count == 2, "other organization not listed");
+Check((await management.ListEmployeesAsync(ceoId)).Count == 3, "other organization not listed");
 var employeeTemp = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 try
 {
@@ -143,7 +161,7 @@ try
     throw new Exception("employee gained admin rights");
 }
 catch (UnauthorizedAccessException) { }
-Console.WriteLine("SPRE application checks passed (40 assertions).");
+Console.WriteLine("SPRE application checks passed (43 assertions).");
 
 static void Check(bool condition, string name)
 {

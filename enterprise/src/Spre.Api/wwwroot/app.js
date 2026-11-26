@@ -183,6 +183,8 @@ function credentialsPage() {
       element("div", { class: "status-line" }, pill(["Pending", "Active", "Disabled", "Quarantined", "Pending deletion", "Deleted"][credential.state]))),
     state.me.role === 1 ? element("div", { class: "actions" },
       button("Assignments", () => assignmentModal(credential), "btn small"),
+      credential.state === 1 && credential.assignedMemberIds.length ?
+        button("Transfer", () => transferModal(credential), "btn small") : null,
       credential.state === 1 ? button("Disable", () => changeCredentialState(credential, "Disabled"), "btn small danger") : null,
       [2, 3].includes(credential.state) ? button("Enable", () => changeCredentialState(credential, "Active"), "btn small") : null,
       credential.state === 1 ? button("Quarantine", () => changeCredentialState(credential, "Quarantined"), "btn small") : null) : null));
@@ -305,6 +307,28 @@ function assignmentModal(credential) {
           const wants = selected.includes(member.id);
           if (had !== wants) await api(`/credentials/${credential.id}/assignments/${member.id}`, "POST", { assigned: wants, currentPassword });
         } await refresh(); }, "Assignments updated.");
+    }, "btn primary")]);
+}
+
+function transferModal(credential) {
+  const source = element("select", { name: "source" },
+    ...credential.assignedMemberIds.map(id => element("option", { value: id },
+      state.employees.find(e => e.id === id)?.username || "Former member")));
+  const destination = element("select", { name: "destination" },
+    ...state.employees.filter(e => e.state === 1 && !credential.assignedMemberIds.includes(e.id))
+      .map(e => element("option", { value: e.id }, e.username)));
+  if (!destination.options.length) { show("No eligible unassigned destination is available.", true); return; }
+  const passwordField = field("Your current password", "currentPassword", "password");
+  const dialog = modal("Transfer assignment", `Move one assignment for ${credential.accountLabel}.`,
+    element("div", { class: "stack" }, element("label", {}, "From", source),
+      element("label", {}, "To", destination), passwordField),
+    [button("Transfer", () => {
+      const currentPassword = passwordField.querySelector("input").value;
+      if (!currentPassword) { passwordField.querySelector("input").focus(); return; }
+      dialog.closeDialog(); task(async () => {
+        await api(`/credentials/${credential.id}/transfer`, "POST", {
+          fromMemberId: source.value, toMemberId: destination.value, currentPassword });
+        await refresh(); }, "Assignment transferred.");
     }, "btn primary")]);
 }
 

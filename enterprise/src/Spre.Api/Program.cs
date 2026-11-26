@@ -209,6 +209,24 @@ app.MapPost("/api/v1/credentials/{id:guid}/assignments/{memberId:guid}", async (
     OrganizationManagementService management) =>
     await UpdateAssignment(context, id, memberId, request, sessions, management));
 
+app.MapPost("/api/v1/credentials/{id:guid}/transfer", async (HttpContext context, Guid id,
+    TransferAssignmentRequest request, SessionService sessions, OrganizationManagementService management) =>
+{
+    var actor = await ResolveActor(context, sessions);
+    if (actor is null) return Results.Unauthorized();
+    if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+    if (!await management.VerifyAdministratorPasswordAsync(actor.Id, request.CurrentPassword))
+        return Results.BadRequest(new { error = "invalid_password" });
+    try
+    {
+        await management.TransferAssignmentAsync(actor.Id, id, request.FromMemberId, request.ToMemberId);
+        return Results.NoContent();
+    }
+    catch (KeyNotFoundException) { return Results.NotFound(); }
+    catch (InvalidOperationException) { return Results.Conflict(new { error = "conflict" }); }
+    catch (ArgumentException) { return Results.BadRequest(new { error = "invalid_input" }); }
+});
+
 app.MapPatch("/api/v1/credentials/{id:guid}/state", async (HttpContext context, Guid id,
     ChangeCredentialStateRequest request, SessionService sessions, OrganizationManagementService management) =>
 {
@@ -305,4 +323,5 @@ internal sealed record ResetPasswordRequest(string TemporaryPassword, string Cur
 internal sealed record ChangeProfileRequest(string CurrentPassword, string Username, string? NewPassword);
 internal sealed record ChangeCredentialStateRequest(string State, string CurrentPassword);
 internal sealed record AssignmentRequest(bool Assigned, string CurrentPassword);
+internal sealed record TransferAssignmentRequest(Guid FromMemberId, Guid ToMemberId, string CurrentPassword);
 internal sealed record AdminPasswordRequest(string CurrentPassword);
