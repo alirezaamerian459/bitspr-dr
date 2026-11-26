@@ -1,0 +1,70 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using Microsoft.Data.Sqlite;
+
+var root = Path.Combine(Path.GetTempPath(), $"spre-backup-check-{Guid.NewGuid():N}");
+Directory.CreateDirectory(root);
+var source = Path.Combine(root, "source.db");
+var encrypted = Path.Combine(root, "backup.spre");
+var restored = Path.Combine(root, "restored.db");
+var badRestore = Path.Combine(root, "bad.db");
+var tool = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+    "../../../../../tools/Spre.Backup/bin/Debug/net8.0/Spre.Backup.dll"));
+try
+{
+    using (var db = new SqliteConnection($"Data Source={source};Pooling=False"))
+    {
+        db.Open();
+        using var command = db.CreateCommand();
+        command.CommandText = "CREATE TABLE probe(value TEXT); INSERT INTO probe VALUES ('synthetic-marker');";
+        command.ExecuteNonQuery();
+    }
+    var passphrase = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+    Check(await Run("backup", source, encrypted, passphrase) == 0, "backup succeeds");
+    Check(File.ReadAllBytes(encrypted).AsSpan().IndexOf("synthetic-marker"u8) < 0,
+        "backup does not contain plaintext marker");
+    Check(await Run("restore", encrypted, badRestore, "incorrect-passphrase-123456789") != 0 &&
+        !File.Exists(badRestore), "wrong passphrase cannot restore");
+    Check(await Run("restore", encrypted, restored, passphrase) == 0, "restore succeeds");
+    using (var db = new SqliteConnection($"Data Source={restored};Pooling=False"))
+    {
+        db.Open();
+        using var command = db.CreateCommand();
+        command.CommandText = "SELECT value FROM probe";
+        Check(command.ExecuteScalar()?.ToString() == "synthetic-marker", "restored data matches");
+    }
+    Check(await Run("restore", encrypted, restored, passphrase) != 0,
+        "restore refuses to overwrite existing database");
+    var tampered = Path.Combine(root, "tampered.spre");
+    var bytes = await File.ReadAllBytesAsync(encrypted);
+    bytes[^1] ^= 1;
+    await File.WriteAllBytesAsync(tampered, bytes);
+    Check(await Run("restore", tampered, badRestore, passphrase) != 0 && !File.Exists(badRestore),
+        "tampered backup cannot restore");
+    Console.WriteLine("SPRE backup checks passed (6 assertions).");
+}
+finally
+{
+    Directory.Delete(root, recursive: true);
+}
+
+async Task<int> Run(string operation, string input, string output, string phrase)
+{
+    using var process = new Process();
+    process.StartInfo.FileName = "dotnet";
+    process.StartInfo.ArgumentList.Add(tool);
+    process.StartInfo.ArgumentList.Add(operation);
+    process.StartInfo.ArgumentList.Add(input);
+    process.StartInfo.ArgumentList.Add(output);
+    process.StartInfo.Environment["SPRE_BACKUP_PASSPHRASE"] = phrase;
+    process.StartInfo.RedirectStandardOutput = true;
+    process.StartInfo.RedirectStandardError = true;
+    process.Start();
+    await process.WaitForExitAsync();
+    return process.ExitCode;
+}
+
+static void Check(bool condition, string name)
+{
+    if (!condition) throw new Exception($"Failed: {name}");
+}

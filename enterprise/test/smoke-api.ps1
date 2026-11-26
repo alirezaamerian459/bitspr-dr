@@ -25,6 +25,11 @@ try {
     if (-not $ready) { throw 'API did not start.' }
     $html = Invoke-WebRequest "$base/"
     if ($html.Content -notlike '*Company vault*') { throw 'Dashboard was not served.' }
+    try { Invoke-WebRequest "$base/api/v1/login" -Method Post -ContentType 'application/json' -Body '{"username":"!","password":"invalid"}' | Out-Null;
+        throw 'Invalid login identifier succeeded.' }
+    catch [Microsoft.PowerShell.Commands.HttpResponseException] {
+        if ([int]$_.Exception.Response.StatusCode -ne 401) { throw }
+    }
     $login = Invoke-RestMethod "$base/api/v1/login" -Method Post -ContentType 'application/json' -Body (
         @{ username = 'ceo'; password = $adminPassword } | ConvertTo-Json)
     $adminHeaders = @{ Authorization = 'Bearer ' + $login.accessToken }

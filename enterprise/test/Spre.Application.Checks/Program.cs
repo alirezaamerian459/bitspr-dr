@@ -30,6 +30,8 @@ var member = await service.CreateEmployeeAsync(ceoId, " Alice ", temporary);
 Check(member.Username == "alice" && member.State == MemberState.Invited, "employee created");
 Check(await service.VerifyInitialCredentialsAsync(orgId, "ALICE", temporary), "temporary credential works");
 Check(!await service.VerifyInitialCredentialsAsync(orgId, "alice", permanent), "wrong credential denied");
+Check(await service.VerifyActiveCredentialsAsync(orgId, "!", permanent) is null,
+    "invalid login identifier is denied without an exception");
 Check(db.Audit.Count() == 1, "creation audited");
 await service.ChangeInitialPasswordAsync(member.Id, temporary, permanent);
 Check(db.Members.Single(m => m.Id == member.Id).State == (int)MemberState.Active, "first change activates");
@@ -161,7 +163,7 @@ try
     throw new Exception("employee gained admin rights");
 }
 catch (UnauthorizedAccessException) { }
-Console.WriteLine("SPRE application checks passed (43 assertions).");
+Console.WriteLine("SPRE application checks passed (44 assertions).");
 
 static void Check(bool condition, string name)
 {

@@ -277,6 +277,8 @@ app.MapPost("/api/v1/employees", async (HttpContext context, CreateEmployeeReque
 app.MapPost("/api/v1/first-password-change", async (FirstPasswordChangeRequest request,
     EnterpriseDbContext db, EmployeeIdentityService identities) =>
 {
+    if (string.IsNullOrWhiteSpace(request.Username) || string.IsNullOrEmpty(request.TemporaryPassword) ||
+        string.IsNullOrEmpty(request.NewPassword)) return Results.BadRequest(new { error = "invalid_input" });
     var org = await db.Organizations.SingleOrDefaultAsync();
     if (org is null) return Results.Unauthorized();
     var member = await db.Members.SingleOrDefaultAsync(m => m.OrganizationId == org.Id &&

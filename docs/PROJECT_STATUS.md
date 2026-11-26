@@ -2,6 +2,8 @@
 
 ## Enterprise track, 2026-11-26
 
+Latest implementation follow-up: malformed login identifiers now deny cleanly; an encrypted SQLite snapshot/restore development tool and six synthetic checks were added. The application suite now passes 44 assertions. Backup tooling has a temporary plaintext-file limitation and is not a production recovery program. Central credential custody, extension integration, MFA, provider tests and security review remain open.
+
 Simplified completion-prompt review: existing domain (12), persistence (4) and application (43) checks and the API build passed. The [credential feasibility reassessment](enterprise/WEBAUTHN_FEASIBILITY.md) compares current client-held passkeys, Bitwarden organization sharing, custom central custody and provider delegation. No option has yet been proven to meet both server-only custody and immediate revocation. An HTTP smoke check now confirms an employee sees only their own logical vault. Fundamental authenticator changes remain gated by owner approval and controlled provider/security evidence.
 
 Latest local follow-up: logical assignment-based vault views and an atomic single-credential assignment transfer are available through the loopback API and dashboard. Administrators see active organization members; employees see only their own view. The .NET build, 43 application assertions, JavaScript syntax check and HTTP smoke passed. These are metadata controls; centralized credential custody and signing remain unimplemented.

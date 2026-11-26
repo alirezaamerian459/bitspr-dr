@@ -53,7 +53,10 @@ public sealed class EmployeeIdentityService(
     public async Task<MemberSummary?> VerifyActiveCredentialsAsync(
         Guid organizationId, string username, string password, CancellationToken cancellationToken = default)
     {
-        var normalized = NormalizeUsername(username);
+        if (string.IsNullOrWhiteSpace(username) || string.IsNullOrEmpty(password)) return null;
+        string normalized;
+        try { normalized = NormalizeUsername(username); }
+        catch (ArgumentException) { return null; }
         var member = await database.Members.SingleOrDefaultAsync(
             m => m.OrganizationId == organizationId && m.Username == normalized, cancellationToken);
         if (member is null || member.State != (int)MemberState.Active || member.MustChangePassword ||
