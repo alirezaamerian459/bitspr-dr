@@ -1,0 +1,51 @@
+# Project status
+
+## Enterprise track, 2026-11-26
+
+The owner supplied v3 requirements for Smart Passkey Resolver Enterprise and directly authorized implementation after the document's planning-only instruction. [Planning index](enterprise/README.md) records the separate scope. The [domain, persistence, application and loopback API modules](../enterprise/README.md) model member identities, company credential metadata, assignments, organization-scoped relational constraints, password hashing, first-login change and hashed, revocable sessions. Local .NET 8 builds succeeded; 12 domain assertions, four SQLite constraint checks and 11 application checks passed. A disposable loopback HTTP smoke test passed health, unauthenticated denial, CEO login and server-resolved identity. P00/P01 remain open: license review, remote TLS transport, MFA, dashboard and central WebAuthn feasibility are unverified. No credential custody, provider integration or deployment exists. The existing SPR extension at Bitwarden Clients commit `db029043d21a970b150468e8fc6641a56d591239` is preserved.
+
+As of 2026-11-24. Version 0.2.0 implementation prototype.
+
+## Current state
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| Workspace inspection | Verified | The workspace contains the SPR planning package and an official Bitwarden Clients checkout under `bitwarden-clients/`. |
+| Project specification and policies | Proposed drafts created | docs files in this workspace |
+| Architecture | Implemented prototype, review still required | docs/ARCHITECTURE.md |
+| Upstream source analysis | Partial, read-only source map verified | reports/phase-02-upstream-analysis.md |
+| Upstream acquisition | User-authorized official checkout | `bitwarden-clients/`, `main` at `a8ae40457f227094fe1fd7484edc478a2a3c6f52` |
+| Build validation | Modified browser build completed | `npm run build:chrome --workspace @bitwarden/browser` |
+| Domain implementation | Authorized prototype present | src/domain/resolver.ts contains the dependency-free matching core and test/resolver.test.ts covers synthetic behavior. |
+| Bitwarden/browser implementation | Implemented prototype | Resolver seam, account-hint propagation, safe preselection and confirmation UI are wired in `bitwarden-clients/`. |
+| PSN behavior | User-reported historical evidence | Software passkey worked, and a clean-session attempt displayed two passkeys requiring manual choice. Existing-session reuse and request details remain unverified. |
+| Outlook behavior | Capture prototype, live verification pending | A top-level `login.microsoft.com` or `login.microsoftonline.com` identifier can now survive a same-tab Microsoft sign-in transition for an exact credential username match. Alias mapping and live account verification remain pending. Consumer Outlook and Microsoft 365/Entra variants remain separate scopes. |
+| Employee isolation and revocation | Pending and outside initial resolver | Requires future company-operations design and platform verification. |
+| Tests | Passing | Root prototype: 14 tests. Upstream targeted FIDO2 suites: resolver, authenticator, client, background and content-script suites; 61 browser/background/content assertions passed. |
+
+## Active phase
+
+Phase 02/03/04/05/06 prototype integration. The implementation is intentionally limited to exact, advisory preselection inside the existing Bitwarden WebAuthn flow; no key custody, server protocol or unattended signing behavior was added.
+
+## Approval gate
+
+The owner should review the implementation diff and the exact-match safety behavior before treating this as release-ready. Real PSN/Outlook account testing, packaging, signing, publication and deployment remain separate authorization gates.
+
+## Open decisions and risks
+
+| Risk or decision | Severity | Owner and evidence needed |
+| --- | --- | --- |
+| Upstream architecture drift | High | Pinned revision and Phase 09 sync procedure |
+| Safe candidate-selection seam may not exist | Resolved for pinned revision | Existing `Fido2AuthenticatorService` candidate list is used; see upstream report |
+| Site may omit a usable email hint | High | Phases 03 and 07 |
+| Exact identifier-to-credential binding | Verified for pinned revision; live-site coverage pending | Credential-bound `userName` is compared only within upstream-eligible RP-scoped candidates |
+| PSN request behavior and existing-session reuse are unverified | High | Phase 07 authorized clean-session tests |
+| Outlook flow and account type are unspecified | High | Owner decision and Phase 07 tests |
+| License or distribution boundary | High | Modified paths are under the default GPL-3.0 tree; redistribution/branding review remains required |
+| Managed versus personal workstations and employee revocation | High | Future company-operations project |
+| Existing website sessions after revocation | High | Separate session-management design |
+| Incorrect credential selection | Critical | Exact matching, isolation, security and regression gates |
+
+## Next authorized step
+
+Review the pinned upstream diff and run authorized live-account compatibility tests. Keep the resolver fail-safe: a missing, approximate or ambiguous account match must continue to the normal Bitwarden picker.

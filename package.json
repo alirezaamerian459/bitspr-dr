@@ -1,0 +1,13 @@
+{
+  "name": "smart-passkey-resolver-domain",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Dependency-free Smart Passkey Resolver domain prototype",
+  "type": "module",
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/**/*.test.ts"
+  },
+  "engines": {
+    "node": ">=22.6"
+  }
+}
