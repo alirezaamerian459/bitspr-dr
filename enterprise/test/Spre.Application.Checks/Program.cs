@@ -63,13 +63,16 @@ db.Credentials.Add(new CredentialRow { Id = credentialId, OrganizationId = orgId
     RelyingPartyId = "example.test", AccountLabel = "Synthetic passkey", State = (int)CredentialState.Active });
 await db.SaveChangesAsync();
 await management.SetAssignmentAsync(ceoId, credentialId, member.Id, true);
+Check(await management.CanUseCredentialAsync(member.Id, credentialId), "assigned employee can use active credential");
 Check((await management.ListCredentialsAsync(member.Id)).Single().Id == credentialId,
     "employee sees assigned active credential metadata");
 await management.SetCredentialStateAsync(ceoId, credentialId, CredentialState.Disabled);
+Check(!await management.CanUseCredentialAsync(member.Id, credentialId), "disabled credential cannot be used");
 Check((await management.ListCredentialsAsync(member.Id)).Count == 0,
     "disabled credential hidden from employee");
 await management.SetCredentialStateAsync(ceoId, credentialId, CredentialState.Active);
 await management.SetAssignmentAsync(ceoId, credentialId, member.Id, false);
+Check(!await management.CanUseCredentialAsync(member.Id, credentialId), "unassigned employee cannot use credential");
 Check((await management.ListCredentialsAsync(member.Id)).Count == 0,
     "unassigned credential hidden from employee");
 try
@@ -99,6 +102,7 @@ db.Members.Add(new MemberRow { Id = otherMemberId, OrganizationId = otherOrgId,
     Username = "outsider", PasswordHash = "synthetic-hash", Role = (int)MemberRole.Employee,
     State = (int)MemberState.Active });
 await db.SaveChangesAsync();
+Check(!await management.CanUseCredentialAsync(otherMemberId, credentialId), "other organization cannot use credential");
 try
 {
     await management.ChangeEmployeeStateAsync(ceoId, otherMemberId, MemberState.Suspended);
@@ -125,7 +129,7 @@ try
     throw new Exception("employee gained admin rights");
 }
 catch (UnauthorizedAccessException) { }
-Console.WriteLine("SPRE application checks passed (30 assertions).");
+Console.WriteLine("SPRE application checks passed (34 assertions).");
 
 static void Check(bool condition, string name)
 {

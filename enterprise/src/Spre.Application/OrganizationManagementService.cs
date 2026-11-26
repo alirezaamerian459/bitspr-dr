@@ -55,6 +55,21 @@ public sealed class OrganizationManagementService(
             .ToArray();
     }
 
+    public async Task<bool> CanUseCredentialAsync(Guid actorId, Guid credentialId)
+    {
+        var actor = await database.Members.AsNoTracking().SingleOrDefaultAsync(m => m.Id == actorId &&
+            m.State == (int)MemberState.Active && !m.MustChangePassword);
+        if (actor is null) return false;
+        var activeCredential = await database.Credentials.AsNoTracking().AnyAsync(c =>
+            c.Id == credentialId && c.OrganizationId == actor.OrganizationId &&
+            c.State == (int)CredentialState.Active);
+        if (!activeCredential) return false;
+        if (actor.Role == (int)MemberRole.Administrator) return true;
+        return await database.Assignments.AsNoTracking().AnyAsync(a =>
+            a.OrganizationId == actor.OrganizationId && a.CredentialId == credentialId &&
+            a.MemberId == actor.Id);
+    }
+
     public async Task<EmployeeView> ChangeEmployeeStateAsync(Guid actorId, Guid targetId, MemberState state)
     {
         if (state is not (MemberState.Active or MemberState.Suspended or MemberState.Removed))

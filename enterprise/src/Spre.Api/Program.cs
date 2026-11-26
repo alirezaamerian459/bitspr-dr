@@ -176,6 +176,15 @@ app.MapGet("/api/v1/credentials", async (HttpContext context, SessionService ses
     return actor is null ? Results.Unauthorized() : Results.Ok(await management.ListCredentialsAsync(actor.Id));
 });
 
+app.MapGet("/api/v1/credentials/{id:guid}/access", async (HttpContext context, Guid id,
+    SessionService sessions, OrganizationManagementService management) =>
+{
+    var actor = await ResolveActor(context, sessions);
+    if (actor is null) return Results.Unauthorized();
+    return await management.CanUseCredentialAsync(actor.Id, id)
+        ? Results.Ok(new { allowed = true }) : Results.NotFound();
+});
+
 app.MapPost("/api/v1/credentials/{id:guid}/assignments/{memberId:guid}", async (
     HttpContext context, Guid id, Guid memberId, AssignmentRequest request, SessionService sessions,
     OrganizationManagementService management) =>
