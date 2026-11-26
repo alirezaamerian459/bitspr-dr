@@ -181,6 +181,17 @@ public sealed class OrganizationManagementService(
             .ToArray();
     }
 
+    public async Task<IReadOnlyList<AuditView>> ListOwnAuditAsync(Guid actorId)
+    {
+        var actor = await RequireActiveAsync(actorId);
+        var rows = await database.Audit.AsNoTracking().Where(a =>
+            a.OrganizationId == actor.OrganizationId && (a.ActorId == actor.Id || a.TargetId == actor.Id))
+            .ToListAsync();
+        return rows.OrderByDescending(a => a.OccurredAtUtc).Take(100)
+            .Select(a => new AuditView(a.Id, a.ActorId, a.TargetId, a.Action, a.Result, a.OccurredAtUtc))
+            .ToArray();
+    }
+
     private async Task<MemberRow> RequireActiveAsync(Guid id) =>
         await database.Members.SingleOrDefaultAsync(m => m.Id == id && m.State == (int)MemberState.Active &&
             !m.MustChangePassword) ?? throw new UnauthorizedAccessException();

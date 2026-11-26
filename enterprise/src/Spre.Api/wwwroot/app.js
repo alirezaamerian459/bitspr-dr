@@ -59,6 +59,8 @@ async function refresh() {
   state.credentials = await api("/credentials");
   if (state.me.role === 1) {
     [state.employees, state.audit] = await Promise.all([api("/employees"), api("/audit")]);
+  } else {
+    state.audit = await api("/me/activity");
   }
 }
 
@@ -105,7 +107,7 @@ function renderAuth(change = false) {
 const navigation = [["overview", "Overview"], ["employees", "Employees"],
   ["credentials", "Passkeys"], ["activity", "Activity"], ["account", "My account"]];
 function navigationList() {
-  const items = navigation.filter(([page]) => state.me.role === 1 || !["employees", "activity"].includes(page));
+  const items = navigation.filter(([page]) => state.me.role === 1 || page !== "employees");
   return element("nav", { "aria-label": "Main navigation" }, ...items.map(item =>
     button(item[1], () => { state.page = item[0]; state.message = null; render(); },
       `nav${state.page === item[0] ? " active" : ""}`)));
@@ -118,7 +120,7 @@ function renderShell() {
   const page = state.page;
   if (page === "employees" && state.me.role === 1) content.append(employeesPage());
   else if (page === "credentials") content.append(credentialsPage());
-  else if (page === "activity" && state.me.role === 1) content.append(activityPage());
+  else if (page === "activity") content.append(activityPage());
   else if (page === "account") content.append(accountPage());
   else content.append(overviewPage());
   root.replaceChildren(element("a", { href: "#main", class: "skip" }, "Skip to content"),
@@ -187,9 +189,10 @@ function activityPage() {
     ...["When", "Action", "Actor", "Target"].map(label => text("th", label)))));
   table.append(element("tbody", {}, ...state.audit.map(item => element("tr", {},
     text("td", new Date(item.occurredAtUtc).toLocaleString()), text("td", item.action),
-    text("td", state.employees.find(e => e.id === item.actorId)?.username || "Former member"),
-    text("td", state.employees.find(e => e.id === item.targetId)?.username || "Credential or record")))));
-  return element("div", {}, pageHead("Activity", "The latest 100 management actions."),
+    text("td", item.actorId === state.me.id ? "You" : state.employees.find(e => e.id === item.actorId)?.username || "Former member"),
+    text("td", item.targetId === state.me.id ? "You" : state.employees.find(e => e.id === item.targetId)?.username || "Credential or record")))));
+  return element("div", {}, pageHead("Activity", state.me.role === 1 ?
+    "The latest 100 management actions." : "Your recent account and access changes."),
     element("section", { class: "card table-wrap" }, table,
       state.audit.length ? null : text("p", "No activity yet.", "empty")));
 }

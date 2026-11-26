@@ -84,6 +84,9 @@ await management.ChangeOwnCredentialsAsync(member.Id, permanent, replacementUser
 Check(await sessions.ResolveAsync(profileSession) is null, "profile change revokes session");
 Check((await management.ListEmployeesAsync(ceoId)).Single(e => e.Id == member.Id).Username == replacementUsername,
     "username changes without changing member ID");
+var ownAudit = await management.ListOwnAuditAsync(member.Id);
+Check(ownAudit.Any(a => a.Action == "employee.profile_change"), "employee sees own activity");
+Check(!ownAudit.Any(a => a.Action == "credential.assign"), "employee cannot see unrelated admin activity");
 await management.ResetEmployeePasswordAsync(ceoId, member.Id,
     Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
 Check((await management.ListEmployeesAsync(ceoId)).Single(e => e.Id == member.Id).State == MemberState.Invited,
@@ -122,7 +125,7 @@ try
     throw new Exception("employee gained admin rights");
 }
 catch (UnauthorizedAccessException) { }
-Console.WriteLine("SPRE application checks passed (28 assertions).");
+Console.WriteLine("SPRE application checks passed (30 assertions).");
 
 static void Check(bool condition, string name)
 {

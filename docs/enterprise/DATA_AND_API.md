@@ -11,3 +11,4 @@ Stable IDs identify organizations, employees and credential metadata. The develo
 API01–API03: Production work still needs HTTPS, MFA, device approval, bounded pagination, secure deployment configuration and a separate reviewed authenticator boundary. No endpoint returns private keys or existing passwords.
 
 Sensitive administrator mutations (employee state, role and password reset; credential state and assignment) require the administrator's current password in the JSON request body in addition to a valid session. Assignment changes use POST /api/v1/credentials/{id}/assignments/{memberId} with assigned and currentPassword; the earlier PUT/DELETE prototype routes were removed. A wrong password leaves state unchanged. This is local reauthentication, not production MFA.
+Employees can read GET /api/v1/me/activity, which is filtered to events where their stable member ID is the actor or target. Organization-wide GET /api/v1/audit remains administrator-only.

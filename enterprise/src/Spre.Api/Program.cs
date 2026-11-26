@@ -206,6 +206,13 @@ app.MapGet("/api/v1/audit", async (HttpContext context, SessionService sessions,
     return Results.Ok(await management.ListAuditAsync(actor.Id));
 });
 
+app.MapGet("/api/v1/me/activity", async (HttpContext context, SessionService sessions,
+    OrganizationManagementService management) =>
+{
+    var actor = await ResolveActor(context, sessions);
+    return actor is null ? Results.Unauthorized() : Results.Ok(await management.ListOwnAuditAsync(actor.Id));
+});
+
 app.MapPost("/api/v1/employees", async (HttpContext context, CreateEmployeeRequest request,
     SessionService sessions, EmployeeIdentityService identities) =>
 {
