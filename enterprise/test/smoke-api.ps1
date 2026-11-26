@@ -46,14 +46,21 @@ try {
     catch [Microsoft.PowerShell.Commands.HttpResponseException] {
         if ([int]$_.Exception.Response.StatusCode -ne 403) { throw }
     }
+    try { Invoke-WebRequest "$base/api/v1/employees/$($employee.id)/state" -Method Patch `
+        -Headers $adminHeaders -ContentType 'application/json' -Body '{"state":"Suspended","currentPassword":"wrong"}' | Out-Null;
+        throw 'Sensitive action accepted a wrong admin password.' }
+    catch [Microsoft.PowerShell.Commands.HttpResponseException] {
+        if ([int]$_.Exception.Response.StatusCode -ne 400) { throw }
+    }
     Invoke-RestMethod "$base/api/v1/employees/$($employee.id)/state" -Method Patch `
-        -Headers $adminHeaders -ContentType 'application/json' -Body '{"state":"Suspended"}' | Out-Null
+        -Headers $adminHeaders -ContentType 'application/json' -Body (
+        @{ state = 'Suspended'; currentPassword = $adminPassword } | ConvertTo-Json) | Out-Null
     try { Invoke-WebRequest "$base/api/v1/me" -Headers $employeeHeaders | Out-Null;
         throw 'Suspended session remained active.' }
     catch [Microsoft.PowerShell.Commands.HttpResponseException] {
         if ([int]$_.Exception.Response.StatusCode -ne 401) { throw }
     }
-    Write-Output 'SPRE HTTP smoke passed: dashboard, admin identity, onboarding, employee denial, suspension.'
+    Write-Output 'SPRE HTTP smoke passed: dashboard, admin identity, onboarding, employee denial, admin reauthentication, suspension.'
 }
 finally {
     if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }

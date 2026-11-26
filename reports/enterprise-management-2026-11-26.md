@@ -9,7 +9,7 @@ Verification:
 - `dotnet build enterprise/src/Spre.Api/Spre.Api.csproj --no-restore` — passed, zero warnings/errors.
 - `dotnet run --project enterprise/test/Spre.Domain.Checks/Spre.Domain.Checks.csproj --no-restore` — passed, 12 assertions.
 - `dotnet run --project enterprise/test/Spre.Persistence.Checks/Spre.Persistence.Checks.csproj --no-restore` — passed, four constraints.
-- `dotnet run --project enterprise/test/Spre.Application.Checks/Spre.Application.Checks.csproj --no-restore` — passed, 26 assertions, including cross-organization denial.
+- `dotnet run --project enterprise/test/Spre.Application.Checks/Spre.Application.Checks.csproj --no-restore` — passed, 28 assertions, including cross-organization denial.
 - `pwsh -NoProfile -File enterprise/test/smoke-api.ps1` — passed dashboard serving, CEO identity, onboarding, employee admin denial, suspension.
 - `node --check enterprise/src/Spre.Api/wwwroot/app.js` — passed.
 - In-app browser inspection — local sign-in and first-password screens rendered and had labeled controls. `agent-browser` auto-launch failed before inspection; the in-app browser was used for those two screens. Authenticated dashboard and responsive visual QA were not performed.
@@ -19,3 +19,5 @@ Findings fixed during verification: SQLite cannot translate audit `DateTimeOffse
 Remaining: the central credential service and browser extension adapter require provider/WebAuthn feasibility and an independent security review. MFA, remote TLS, protected key custody, database migrations, secure backup/restore, production authorization, licensing and real-account testing remain open. The local API must stay loopback-only; it is not ready for employee use or production.
 
 Follow-up source inspection found the pinned Bitwarden authenticator creates the key pair in the client, stores the private key in a vault cipher and reads it again for assertions. This confirms a server-held-key model needs a distinct reviewed authenticator design. The owner offered disposable PlayStation and Microsoft test accounts, but the available Chrome window was the personal profile; live testing was deferred until a separate profile is visibly available. Automatic approval review rejected inspecting the personal window because it could expose private tabs and account metadata. No account credentials were requested or entered.
+
+Follow-up implementation: sensitive administrator mutations now require a current-password check in addition to the session. Dashboard confirmation dialogs and the assignment editor collect the password for that action only. The .NET build passed with zero warnings/errors, JavaScript syntax passed, application checks passed 28 assertions, and the HTTP smoke passed a wrong-password denial followed by a valid suspension. This does not replace MFA.

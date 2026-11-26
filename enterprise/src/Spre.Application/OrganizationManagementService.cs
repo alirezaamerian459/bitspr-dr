@@ -17,6 +17,16 @@ public sealed class OrganizationManagementService(
     SessionService sessions,
     TimeProvider timeProvider)
 {
+    public async Task<bool> VerifyAdministratorPasswordAsync(Guid actorId, string? password)
+    {
+        if (string.IsNullOrEmpty(password)) return false;
+        var actor = await database.Members.SingleOrDefaultAsync(m => m.Id == actorId &&
+            m.Role == (int)MemberRole.Administrator && m.State == (int)MemberState.Active &&
+            !m.MustChangePassword);
+        if (actor is null) return false;
+        return passwordHasher.VerifyHashedPassword(actor, actor.PasswordHash, password)
+            != PasswordVerificationResult.Failed;
+    }
     public async Task<IReadOnlyList<EmployeeView>> ListEmployeesAsync(Guid actorId)
     {
         var actor = await RequireAdministratorAsync(actorId);

@@ -43,6 +43,8 @@ Check(await sessions.ResolveAsync(Convert.ToBase64String(RandomNumberGenerator.G
 await sessions.RevokeMemberAsync(member.Id);
 Check(await sessions.ResolveAsync(token) is null, "revoked session denied");
 var management = new OrganizationManagementService(db, hasher, sessions, TimeProvider.System);
+Check(!await management.VerifyAdministratorPasswordAsync(ceoId, "wrong"), "wrong admin password denied");
+Check(!await management.VerifyAdministratorPasswordAsync(member.Id, permanent), "employee cannot reauthenticate as admin");
 Check((await management.ListEmployeesAsync(ceoId)).Count == 2, "admin lists organization members");
 try
 {
@@ -120,7 +122,7 @@ try
     throw new Exception("employee gained admin rights");
 }
 catch (UnauthorizedAccessException) { }
-Console.WriteLine("SPRE application checks passed (26 assertions).");
+Console.WriteLine("SPRE application checks passed (28 assertions).");
 
 static void Check(bool condition, string name)
 {

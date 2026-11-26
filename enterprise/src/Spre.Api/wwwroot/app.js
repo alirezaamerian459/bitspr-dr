@@ -148,17 +148,17 @@ function employeesPage() {
     const actions = element("div", { class: "actions" });
     if (employee.state === 1 || employee.state === 2) actions.append(button(employee.state === 1 ? "Suspend" : "Reactivate",
       () => confirmAction(employee.state === 1 ? "Suspend employee" : "Reactivate employee",
-        `${employee.username}: this changes access to managed operations.`, async () => {
-          await api(`/employees/${employee.id}/state`, "PATCH", { state: employee.state === 1 ? "Suspended" : "Active" });
+        `${employee.username}: this changes access to managed operations.`, async currentPassword => {
+          await api(`/employees/${employee.id}/state`, "PATCH", { state: employee.state === 1 ? "Suspended" : "Active", currentPassword });
           await refresh(); }, "Employee state updated."), "btn small"));
     if (employee.state === 1) actions.append(button(employee.role === 1 ? "Demote" : "Promote",
-      () => confirmAction("Change employee role", `${employee.username} will ${employee.role === 1 ? "lose" : "gain"} administrator access. Active sessions will end.`, async () => {
-        await api(`/employees/${employee.id}/role`, "PATCH", { role: employee.role === 1 ? "Employee" : "Administrator" });
+      () => confirmAction("Change employee role", `${employee.username} will ${employee.role === 1 ? "lose" : "gain"} administrator access. Active sessions will end.`, async currentPassword => {
+        await api(`/employees/${employee.id}/role`, "PATCH", { role: employee.role === 1 ? "Employee" : "Administrator", currentPassword });
         await refresh(); }, "Role updated."), "btn small"));
     if (employee.role !== 1 && employee.state !== 3) actions.append(button("Reset password", () => resetPassword(employee), "btn small"));
     if (employee.state === 2) actions.append(button("Remove", () => confirmAction("Remove employee",
-      `${employee.username} will lose access. Their organization passkey records remain.`, async () => {
-        await api(`/employees/${employee.id}/state`, "PATCH", { state: "Removed" }); await refresh();
+      `${employee.username} will lose access. Their organization passkey records remain.`, async currentPassword => {
+        await api(`/employees/${employee.id}/state`, "PATCH", { state: "Removed", currentPassword }); await refresh();
       }, "Employee removed."), "btn small danger"));
     body.append(element("tr", {}, text("td", employee.username), text("td", employee.role === 1 ? "Administrator" : "Employee"),
       element("td", {}, pill(["Invited", "Active", "Suspended", "Removed"][employee.state])), element("td", {}, actions)));
@@ -232,8 +232,11 @@ function modal(title, description, content, actions) {
   return backdrop;
 }
 function confirmAction(title, description, work, success) {
-  const dialog = modal(title, description, null, [button("Confirm", () => {
-    dialog.closeDialog(); task(work, success);
+  const passwordField = field("Your current password", "currentPassword", "password");
+  const dialog = modal(title, description, passwordField, [button("Confirm", () => {
+    const currentPassword = passwordField.querySelector("input").value;
+    if (!currentPassword) { passwordField.querySelector("input").focus(); return; }
+    dialog.closeDialog(); task(() => work(currentPassword), success);
   }, "btn primary")]);
 }
 function createEmployee() {
@@ -252,15 +255,16 @@ function resetPassword(employee) {
   const form = element("form", { class: "stack", onSubmit: async event => {
     event.preventDefault(); const data = new FormData(event.currentTarget); dialog.closeDialog();
     await task(async () => { await api(`/employees/${employee.id}/reset-password`, "POST", {
-      temporaryPassword: String(data.get("temporaryPassword")) }); await refresh();
+      temporaryPassword: String(data.get("temporaryPassword")), currentPassword: String(data.get("currentPassword")) }); await refresh();
     }, "Temporary password set. Existing sessions ended.");
-  } }, field("New temporary password (at least 15 characters)", "temporaryPassword", "password"),
+  } }, field("Your current password", "currentPassword", "password"),
+  field("New temporary password (at least 15 characters)", "temporaryPassword", "password"),
   element("button", { type: "submit", class: "btn primary" }, "Reset password"));
   const dialog = modal("Reset employee password", `Reset ${employee.username}'s password and end active sessions.`, form, []);
 }
 function changeCredentialState(credential, newState) {
   confirmAction(`${newState} passkey record`, `${credential.accountLabel}: this changes managed access only; external website sessions remain active.`,
-    async () => { await api(`/credentials/${credential.id}/state`, "PATCH", { state: newState }); await refresh(); },
+    async currentPassword => { await api(`/credentials/${credential.id}/state`, "PATCH", { state: newState, currentPassword }); await refresh(); },
     "Credential state updated.");
 }
 function assignmentModal(credential) {
@@ -270,13 +274,17 @@ function assignmentModal(credential) {
     return element("label", {}, input, employee.username);
   });
   const list = element("div", { class: "check-list" }, ...checks);
-  const dialog = modal("Manage assignments", `Choose who may use ${credential.accountLabel} once company signing is available.`, list,
+  const passwordField = field("Your current password", "currentPassword", "password");
+  const dialog = modal("Manage assignments", `Choose who may use ${credential.accountLabel} once company signing is available.`,
+    element("div", { class: "stack" }, list, passwordField),
     [button("Save assignments", () => { const selected = [...list.querySelectorAll("input:checked")].map(input => input.value);
+      const currentPassword = passwordField.querySelector("input").value;
+      if (!currentPassword) { passwordField.querySelector("input").focus(); return; }
       dialog.closeDialog(); task(async () => {
         for (const member of state.employees.filter(e => e.state === 1)) {
           const had = credential.assignedMemberIds.includes(member.id);
           const wants = selected.includes(member.id);
-          if (had !== wants) await api(`/credentials/${credential.id}/assignments/${member.id}`, wants ? "PUT" : "DELETE");
+          if (had !== wants) await api(`/credentials/${credential.id}/assignments/${member.id}`, "POST", { assigned: wants, currentPassword });
         } await refresh(); }, "Assignments updated.");
     }, "btn primary")]);
 }

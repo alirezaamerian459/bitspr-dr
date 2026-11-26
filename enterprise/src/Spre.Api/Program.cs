@@ -116,6 +116,8 @@ app.MapPatch("/api/v1/employees/{id:guid}/state", async (HttpContext context, Gu
     var actor = await ResolveActor(context, sessions);
     if (actor is null) return Results.Unauthorized();
     if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+    if (!await management.VerifyAdministratorPasswordAsync(actor.Id, request.CurrentPassword))
+        return Results.BadRequest(new { error = "invalid_password" });
     if (!Enum.TryParse<MemberState>(request.State, true, out var state))
         return Results.BadRequest(new { error = "invalid_state" });
     try { return Results.Ok(await management.ChangeEmployeeStateAsync(actor.Id, id, state)); }
@@ -130,6 +132,8 @@ app.MapPatch("/api/v1/employees/{id:guid}/role", async (HttpContext context, Gui
     var actor = await ResolveActor(context, sessions);
     if (actor is null) return Results.Unauthorized();
     if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+    if (!await management.VerifyAdministratorPasswordAsync(actor.Id, request.CurrentPassword))
+        return Results.BadRequest(new { error = "invalid_password" });
     if (!Enum.TryParse<MemberRole>(request.Role, true, out var role))
         return Results.BadRequest(new { error = "invalid_role" });
     try { return Results.Ok(await management.ChangeRoleAsync(actor.Id, id, role)); }
@@ -144,6 +148,8 @@ app.MapPost("/api/v1/employees/{id:guid}/reset-password", async (HttpContext con
     var actor = await ResolveActor(context, sessions);
     if (actor is null) return Results.Unauthorized();
     if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+    if (!await management.VerifyAdministratorPasswordAsync(actor.Id, request.CurrentPassword))
+        return Results.BadRequest(new { error = "invalid_password" });
     try { await management.ResetEmployeePasswordAsync(actor.Id, id, request.TemporaryPassword);
         return Results.NoContent(); }
     catch (KeyNotFoundException) { return Results.NotFound(); }
@@ -170,14 +176,10 @@ app.MapGet("/api/v1/credentials", async (HttpContext context, SessionService ses
     return actor is null ? Results.Unauthorized() : Results.Ok(await management.ListCredentialsAsync(actor.Id));
 });
 
-app.MapPut("/api/v1/credentials/{id:guid}/assignments/{memberId:guid}", async (
-    HttpContext context, Guid id, Guid memberId, SessionService sessions,
+app.MapPost("/api/v1/credentials/{id:guid}/assignments/{memberId:guid}", async (
+    HttpContext context, Guid id, Guid memberId, AssignmentRequest request, SessionService sessions,
     OrganizationManagementService management) =>
-    await UpdateAssignment(context, id, memberId, true, sessions, management));
-app.MapDelete("/api/v1/credentials/{id:guid}/assignments/{memberId:guid}", async (
-    HttpContext context, Guid id, Guid memberId, SessionService sessions,
-    OrganizationManagementService management) =>
-    await UpdateAssignment(context, id, memberId, false, sessions, management));
+    await UpdateAssignment(context, id, memberId, request, sessions, management));
 
 app.MapPatch("/api/v1/credentials/{id:guid}/state", async (HttpContext context, Guid id,
     ChangeCredentialStateRequest request, SessionService sessions, OrganizationManagementService management) =>
@@ -185,6 +187,8 @@ app.MapPatch("/api/v1/credentials/{id:guid}/state", async (HttpContext context, 
     var actor = await ResolveActor(context, sessions);
     if (actor is null) return Results.Unauthorized();
     if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+    if (!await management.VerifyAdministratorPasswordAsync(actor.Id, request.CurrentPassword))
+        return Results.BadRequest(new { error = "invalid_password" });
     if (!Enum.TryParse<CredentialState>(request.State, true, out var state))
         return Results.BadRequest(new { error = "invalid_state" });
     try { return Results.Ok(await management.SetCredentialStateAsync(actor.Id, id, state)); }
@@ -244,12 +248,14 @@ static async Task<MemberSummary?> ResolveActor(HttpContext context, SessionServi
 }
 
 static async Task<IResult> UpdateAssignment(HttpContext context, Guid credentialId, Guid memberId,
-    bool assigned, SessionService sessions, OrganizationManagementService management)
+    AssignmentRequest request, SessionService sessions, OrganizationManagementService management)
 {
     var actor = await ResolveActor(context, sessions);
     if (actor is null) return Results.Unauthorized();
     if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
-    try { await management.SetAssignmentAsync(actor.Id, credentialId, memberId, assigned);
+    if (!await management.VerifyAdministratorPasswordAsync(actor.Id, request.CurrentPassword))
+        return Results.BadRequest(new { error = "invalid_password" });
+    try { await management.SetAssignmentAsync(actor.Id, credentialId, memberId, request.Assigned);
         return Results.NoContent(); }
     catch (KeyNotFoundException) { return Results.NotFound(); }
     catch (InvalidOperationException) { return Results.Conflict(new { error = "invalid_transition" }); }
@@ -258,8 +264,9 @@ static async Task<IResult> UpdateAssignment(HttpContext context, Guid credential
 internal sealed record LoginRequest(string Username, string Password);
 internal sealed record CreateEmployeeRequest(string Username, string TemporaryPassword);
 internal sealed record FirstPasswordChangeRequest(string Username, string TemporaryPassword, string NewPassword);
-internal sealed record ChangeStateRequest(string State);
-internal sealed record ChangeRoleRequest(string Role);
-internal sealed record ResetPasswordRequest(string TemporaryPassword);
+internal sealed record ChangeStateRequest(string State, string CurrentPassword);
+internal sealed record ChangeRoleRequest(string Role, string CurrentPassword);
+internal sealed record ResetPasswordRequest(string TemporaryPassword, string CurrentPassword);
 internal sealed record ChangeProfileRequest(string CurrentPassword, string Username, string? NewPassword);
-internal sealed record ChangeCredentialStateRequest(string State);
+internal sealed record ChangeCredentialStateRequest(string State, string CurrentPassword);
+internal sealed record AssignmentRequest(bool Assigned, string CurrentPassword);
