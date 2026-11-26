@@ -2,6 +2,8 @@
 
 ## Enterprise track, 2026-11-26
 
+Latest continuation: own-session controls, atomic assignment-set replacement, restore-time session invalidation, onboarding error retention and duplicate-action prevention are implemented. See the [sessions and recovery report](../reports/enterprise-sessions-and-recovery.md) and `enterprise/test/verify.ps1`. The local application suite reports 51 assertions, backup suite nine assertions, and dashboard suite three tests. Central passkey custody, MFA, provider verification and remote deployment remain incomplete.
+
 Central credential research follow-up: an isolated synthetic WebAuthn assertion program passes eight checks for ES256 signing and RP/origin/challenge/tamper rejection. It is intentionally disconnected from the API and extension. Trusted user presence/verification, registration, device identity, protected key custody, provider compatibility and independent review remain unresolved; no real central passkey can be registered or used.
 
 Latest implementation follow-up: malformed login identifiers now deny cleanly; an encrypted SQLite snapshot/restore development tool and six synthetic checks were added. The application suite now passes 44 assertions. Backup tooling has a temporary plaintext-file limitation and is not a production recovery program. Central credential custody, extension integration, MFA, provider tests and security review remain open.

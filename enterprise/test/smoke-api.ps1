@@ -46,6 +46,16 @@ try {
     $employeeLogin = Invoke-RestMethod "$base/api/v1/login" -Method Post -ContentType 'application/json' -Body (
         @{ username = 'smoke-employee'; password = $employeeNewPassword } | ConvertTo-Json)
     $employeeHeaders = @{ Authorization = 'Bearer ' + $employeeLogin.accessToken }
+    $ownSessionResponse = Invoke-WebRequest "$base/api/v1/me/sessions" -Headers $employeeHeaders
+    $ownSessions = @($ownSessionResponse.Content | ConvertFrom-Json)
+    if ($ownSessions.Count -ne 1 -or -not $ownSessions[0].isCurrent -or
+        $ownSessionResponse.Content -match 'tokenHash|accessToken') { throw 'Session list mismatch or secret disclosure.' }
+    $adminSessions = Invoke-RestMethod "$base/api/v1/me/sessions" -Headers $adminHeaders
+    try { Invoke-WebRequest "$base/api/v1/me/sessions/$($adminSessions[0].id)" -Method Delete -Headers $employeeHeaders | Out-Null;
+        throw 'Employee revoked another account session.' }
+    catch [Microsoft.PowerShell.Commands.HttpResponseException] {
+        if ([int]$_.Exception.Response.StatusCode -ne 404) { throw }
+    }
     $adminVaults = @(Invoke-RestMethod "$base/api/v1/vaults" -Headers $adminHeaders)
     $employeeVaults = @(Invoke-RestMethod "$base/api/v1/vaults" -Headers $employeeHeaders)
     if ($adminVaults[0].Count -ne 2 -or $employeeVaults[0].Count -ne 1 -or
@@ -69,7 +79,7 @@ try {
     catch [Microsoft.PowerShell.Commands.HttpResponseException] {
         if ([int]$_.Exception.Response.StatusCode -ne 401) { throw }
     }
-    Write-Output 'SPRE HTTP smoke passed: dashboard, admin identity, onboarding, vault isolation, employee denial, admin reauthentication, suspension.'
+    Write-Output 'SPRE HTTP smoke passed: dashboard, admin identity, onboarding, vault and session isolation, employee denial, admin reauthentication, suspension.'
 }
 finally {
     if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }

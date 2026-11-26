@@ -1,7 +1,12 @@
 "use strict";
 
 const root = document.getElementById("app");
-const state = { token: null, me: null, page: "overview", employees: [], credentials: [], vaults: [], audit: [], message: null };
+const state = { token: null, me: null, page: "overview", employees: [], credentials: [], vaults: [], sessions: [], audit: [], message: null, firstPasswordChange: false, busy: false };
+
+function clearSession() {
+  state.token = null; state.me = null; state.page = "overview";
+  state.employees = []; state.credentials = []; state.vaults = []; state.sessions = []; state.audit = [];
+}
 
 function element(tag, attributes = {}, ...children) {
   const node = document.createElement(tag);
@@ -34,7 +39,7 @@ async function api(path, method = "GET", body) {
     body: body ? JSON.stringify(body) : undefined
   });
   if (response.status === 401 && state.token) {
-    state.token = null; state.me = null;
+    clearSession();
     render();
     throw new Error("Your session ended. Sign in again.");
   }
@@ -51,13 +56,19 @@ async function api(path, method = "GET", body) {
 
 function show(message, error = false) { state.message = { message, error }; render(); }
 async function task(work, success) {
-  try { await work(); state.message = { message: success, error: false }; render(); }
-  catch (error) { show(error.message, true); }
+  if (state.busy) return;
+  state.busy = true;
+  root.setAttribute("aria-busy", "true");
+  root.querySelectorAll("button").forEach(node => { node.disabled = true; });
+  try { await work(); state.message = { message: success, error: false }; }
+  catch (error) { state.message = { message: error.message, error: true }; }
+  finally { state.busy = false; root.removeAttribute("aria-busy"); render(); }
 }
 async function refresh() {
   if (!state.me) return;
   state.credentials = await api("/credentials");
   state.vaults = await api("/vaults");
+  state.sessions = await api("/me/sessions");
   if (state.me.role === 1) {
     [state.employees, state.audit] = await Promise.all([api("/employees"), api("/audit")]);
   } else {
@@ -71,7 +82,7 @@ function header(auth = false) {
   return element("header", { class: "topbar" }, brand(), auth ? null :
     element("div", { class: "top-actions" }, text("span", state.me.username, "username"),
       button("Sign out", async () => { await api("/logout", "POST").catch(() => {});
-        state.token = null; state.me = null; state.message = null; render(); })));
+        clearSession(); state.message = null; render(); })));
 }
 function feedback() {
   if (!state.message) return null;
@@ -79,7 +90,8 @@ function feedback() {
   return element("div", { class: `feedback${current.error ? " error" : ""}`, role: "status" }, current.message);
 }
 
-function renderAuth(change = false) {
+function renderAuth(change = state.firstPasswordChange) {
+  state.firstPasswordChange = change;
   root.replaceChildren(element("div", { class: "auth-shell" }, header(true),
     element("main", { class: "auth-main" }, element("div", { class: "auth-card" },
       text("h1", change ? "Set your new password" : "Sign in to your company vault"),
@@ -92,7 +104,7 @@ function renderAuth(change = false) {
         if (change) {
           await task(async () => { await api("/first-password-change", "POST", {
             username, temporaryPassword: password, newPassword: String(data.get("newPassword") || "") });
-            renderAuth(false); }, "Password changed. Sign in with your new password.");
+            state.firstPasswordChange = false; }, "Password changed. Sign in with your new password.");
         } else {
           await task(async () => { const result = await api("/login", "POST", { username, password });
             state.token = result.accessToken; state.me = await api("/me"); await refresh(); }, "Signed in.");
@@ -220,7 +232,7 @@ function accountPage() {
     await task(async () => { await api("/me/profile", "PUT", {
       username: String(data.get("username")), currentPassword: String(data.get("currentPassword")),
       newPassword: String(data.get("newPassword")) });
-      state.token = null; state.me = null; }, "Profile updated. Sign in again.");
+      clearSession(); }, "Profile updated. Sign in again.");
   } }, field("Username", "username", "text", state.me.username),
   field("Current password", "currentPassword", "password"),
   field("New password (optional, at least 15 characters)", "newPassword", "password"),
@@ -228,7 +240,20 @@ function accountPage() {
   form.querySelector('[name="newPassword"]').removeAttribute("required");
   return element("div", {}, pageHead("My account", "Update your username or password."),
     element("section", { class: "card" }, text("h2", "Sign-in details"),
-      text("p", "Changing either value ends your active sessions.", "muted"), form));
+      text("p", "Changing either value ends your active sessions.", "muted"), form),
+    element("section", { class: "card" }, text("h2", "Active sessions"),
+      text("p", "Ending a session signs it out of the company vault. Website sessions are separate.", "muted"),
+      button("Refresh sessions", () => task(refresh, "Sessions refreshed.")),
+      ...state.sessions.map(session => element("div", { class: "toolbar" },
+        text("p", `${session.isCurrent ? "This session" : "Other session"} · expires ${new Date(session.expiresAtUtc).toLocaleString()}`),
+        button(session.isCurrent ? "Sign out this session" : "End session", () => {
+          task(async () => {
+            await api(`/me/sessions/${session.id}`, "DELETE");
+            if (session.isCurrent) clearSession();
+            else await refresh();
+          }, "Session ended.");
+        }, "btn danger"))),
+      state.sessions.length === 100 ? text("p", "Showing the first 100 active sessions.", "hint") : null));
 }
 
 function modal(title, description, content, actions) {
@@ -239,12 +264,12 @@ function modal(title, description, content, actions) {
     text("h2", title), text("p", description, "muted"), content,
     element("div", { class: "actions" }, button("Cancel", () => backdrop.closeDialog()), ...actions));
   backdrop.append(box); root.append(backdrop);
-  box.querySelector("input,button")?.focus();
+  box.querySelector("input,select,textarea,button")?.focus();
   backdrop.addEventListener("click", event => { if (event.target === backdrop) backdrop.closeDialog(); });
   backdrop.addEventListener("keydown", event => {
     if (event.key === "Escape") backdrop.closeDialog();
     if (event.key !== "Tab") return;
-    const focusable = [...box.querySelectorAll("input:not(:disabled),button:not(:disabled)")];
+    const focusable = [...box.querySelectorAll("input:not(:disabled),select:not(:disabled),textarea:not(:disabled),button:not(:disabled)")];
     if (!focusable.length) return;
     const first = focusable[0], last = focusable[focusable.length - 1];
     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
@@ -289,10 +314,10 @@ function changeCredentialState(credential, newState) {
     "Credential state updated.");
 }
 function assignmentModal(credential) {
-  const checks = state.employees.filter(e => e.state === 1).map(employee => {
+  const checks = state.employees.filter(e => e.state === 1 || credential.assignedMemberIds.includes(e.id)).map(employee => {
     const input = element("input", { type: "checkbox", value: employee.id });
     input.checked = credential.assignedMemberIds.includes(employee.id);
-    return element("label", {}, input, employee.username);
+    return element("label", {}, input, employee.username, employee.state === 1 ? "" : " (inactive)");
   });
   const list = element("div", { class: "check-list" }, ...checks);
   const passwordField = field("Your current password", "currentPassword", "password");
@@ -302,11 +327,9 @@ function assignmentModal(credential) {
       const currentPassword = passwordField.querySelector("input").value;
       if (!currentPassword) { passwordField.querySelector("input").focus(); return; }
       dialog.closeDialog(); task(async () => {
-        for (const member of state.employees.filter(e => e.state === 1)) {
-          const had = credential.assignedMemberIds.includes(member.id);
-          const wants = selected.includes(member.id);
-          if (had !== wants) await api(`/credentials/${credential.id}/assignments/${member.id}`, "POST", { assigned: wants, currentPassword });
-        } await refresh(); }, "Assignments updated.");
+        await api(`/credentials/${credential.id}/assignments`, "PUT", {
+          expectedMemberIds: credential.assignedMemberIds, memberIds: selected, currentPassword });
+        await refresh(); }, "Assignments updated.");
     }, "btn primary")]);
 }
 

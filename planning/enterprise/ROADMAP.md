@@ -23,3 +23,5 @@ Current phase: P00/P01 discovery and foundational domain implementation by direc
 | P16 | Production | Separate explicit authorization |
 
 The supplied v3 master specification contains the full ordered task IDs P00.01–P16.08 and acceptance cases T01–T29. Their implementation and verification status is pending unless recorded in [project status](../../docs/PROJECT_STATUS.md).
+
+Latest verified subset (phases remain open): P06 assignment replacement now has an expected-set conflict check and atomic save; P09/P11 expose own-session listing and revocation; P13 restoration clears enterprise sessions and preserves a recorded suspension in a synthetic database check. P10/P11 include first-password error retention, duplicate-action prevention and modal select keyboard handling. See [evidence](../../reports/enterprise-sessions-and-recovery.md). Central credentials, MFA/device authorization, production recovery and hosting acceptance are outstanding.

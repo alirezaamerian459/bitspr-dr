@@ -223,6 +223,35 @@ public sealed class OrganizationManagementService(
         await transaction.CommitAsync();
     }
 
+    public async Task ReplaceAssignmentsAsync(Guid actorId, Guid credentialId,
+        IReadOnlyList<Guid> expectedMemberIds, IReadOnlyList<Guid> memberIds)
+    {
+        if (expectedMemberIds is null || memberIds is null || expectedMemberIds.Count > 1000 || memberIds.Count > 1000 ||
+            expectedMemberIds.Distinct().Count() != expectedMemberIds.Count || memberIds.Distinct().Count() != memberIds.Count)
+            throw new ArgumentException("Invalid assignment list.");
+        var actor = await RequireAdministratorAsync(actorId);
+        await using var transaction = await database.Database.BeginTransactionAsync();
+        var credential = await database.Credentials.AsNoTracking().SingleOrDefaultAsync(c =>
+            c.Id == credentialId && c.OrganizationId == actor.OrganizationId) ?? throw new KeyNotFoundException();
+        if (credential.State != (int)CredentialState.Active) throw new InvalidOperationException("Credential inactive.");
+        var existing = await database.Assignments.Where(a => a.OrganizationId == actor.OrganizationId &&
+            a.CredentialId == credentialId).ToListAsync();
+        var current = existing.Select(a => a.MemberId).ToHashSet();
+        if (!current.SetEquals(expectedMemberIds)) throw new InvalidOperationException("Assignments changed.");
+        var wanted = memberIds.ToHashSet();
+        // Existing inactive assignments may be retained or removed, but new grants require active membership.
+        var added = wanted.Except(current).ToArray();
+        if (await database.Members.CountAsync(m => m.OrganizationId == actor.OrganizationId && added.Contains(m.Id) &&
+            m.State == (int)MemberState.Active && !m.MustChangePassword) != added.Length)
+            throw new ArgumentException("Destination unavailable.");
+        database.Assignments.RemoveRange(existing.Where(a => !wanted.Contains(a.MemberId)));
+        database.Assignments.AddRange(added.Select(id => new AssignmentRow { OrganizationId = actor.OrganizationId,
+            CredentialId = credentialId, MemberId = id }));
+        if (!current.SetEquals(wanted)) AddAudit(actor, credentialId, "credential.assignments_replace");
+        await database.SaveChangesAsync();
+        await transaction.CommitAsync();
+    }
+
     public async Task<CredentialView> SetCredentialStateAsync(Guid actorId, Guid credentialId, CredentialState state)
     {
         if (state is not (CredentialState.Active or CredentialState.Disabled or CredentialState.Quarantined))

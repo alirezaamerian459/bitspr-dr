@@ -5,8 +5,42 @@ using Spre.Persistence;
 
 namespace Spre.Application;
 
+public sealed record SessionView(Guid Id, DateTimeOffset ExpiresAtUtc, bool IsCurrent);
+
 public sealed class SessionService(EnterpriseDbContext database, TimeProvider timeProvider)
 {
+    public async Task<IReadOnlyList<SessionView>> ListOwnAsync(Guid memberId, string currentToken)
+    {
+        var actor = await ResolveAsync(currentToken);
+        if (actor?.Id != memberId) throw new UnauthorizedAccessException();
+        var hash = Hash(currentToken);
+        var now = timeProvider.GetUtcNow().ToUnixTimeSeconds();
+        var rows = await database.Sessions.AsNoTracking().Where(s =>
+            s.OrganizationId == actor.OrganizationId && s.MemberId == memberId &&
+            s.RevokedAtUnixSeconds == null && s.ExpiresAtUnixSeconds > now)
+            .OrderByDescending(s => s.ExpiresAtUnixSeconds).ThenBy(s => s.Id).Take(100).ToListAsync();
+        return rows.Select(s => new SessionView(s.Id,
+            DateTimeOffset.FromUnixTimeSeconds(s.ExpiresAtUnixSeconds), s.TokenHash == hash)).ToArray();
+    }
+
+    public async Task<bool> RevokeOwnAsync(string currentToken, Guid sessionId)
+    {
+        var actor = await ResolveAsync(currentToken) ?? throw new UnauthorizedAccessException();
+        await using var transaction = await database.Database.BeginTransactionAsync();
+        var now = timeProvider.GetUtcNow().ToUnixTimeSeconds();
+        var changed = await database.Sessions.Where(s => s.Id == sessionId &&
+            s.OrganizationId == actor.OrganizationId && s.MemberId == actor.Id &&
+            s.RevokedAtUnixSeconds == null && s.ExpiresAtUnixSeconds > now)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.RevokedAtUnixSeconds, now));
+        if (changed == 0) return false;
+        database.Audit.Add(new AuditRow { Id = Guid.NewGuid(), OrganizationId = actor.OrganizationId,
+            ActorId = actor.Id, TargetId = actor.Id, Action = "session.revoke_own", Result = "success",
+            OccurredAtUtc = timeProvider.GetUtcNow() });
+        await database.SaveChangesAsync();
+        await transaction.CommitAsync();
+        return true;
+    }
+
     public async Task<string> CreateAsync(Guid memberId, CancellationToken cancellationToken = default)
     {
         var member = await database.Members.SingleOrDefaultAsync(m => m.Id == memberId, cancellationToken);

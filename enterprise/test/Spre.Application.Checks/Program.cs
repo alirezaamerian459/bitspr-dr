@@ -44,6 +44,20 @@ Check(await sessions.ResolveAsync(Convert.ToBase64String(RandomNumberGenerator.G
     "unknown token denied");
 await sessions.RevokeMemberAsync(member.Id);
 Check(await sessions.ResolveAsync(token) is null, "revoked session denied");
+var firstSession = await sessions.CreateAsync(member.Id);
+var secondSession = await sessions.CreateAsync(member.Id);
+var adminSession = await sessions.CreateAsync(ceoId);
+var ownSessions = await sessions.ListOwnAsync(member.Id, firstSession);
+Check(ownSessions.Count == 2 && ownSessions.Count(s => s.IsCurrent) == 1,
+    "only own active sessions listed and current session identified");
+var adminSessionId = (await sessions.ListOwnAsync(ceoId, adminSession)).Single().Id;
+Check(!await sessions.RevokeOwnAsync(firstSession, adminSessionId) &&
+    await sessions.ResolveAsync(adminSession) is not null, "cannot revoke another member session");
+Check(await sessions.RevokeOwnAsync(firstSession, ownSessions.Single(s => !s.IsCurrent).Id) &&
+    await sessions.ResolveAsync(secondSession) is null && await sessions.ResolveAsync(firstSession) is not null,
+    "targeted revocation keeps current session active");
+Check(await sessions.RevokeOwnAsync(firstSession, ownSessions.Single(s => s.IsCurrent).Id) &&
+    await sessions.ResolveAsync(firstSession) is null, "can revoke current session");
 var management = new OrganizationManagementService(db, hasher, sessions, TimeProvider.System);
 Check(!await management.VerifyAdministratorPasswordAsync(ceoId, "wrong"), "wrong admin password denied");
 Check(!await management.VerifyAdministratorPasswordAsync(member.Id, permanent), "employee cannot reauthenticate as admin");
@@ -93,6 +107,25 @@ Check(!await management.CanUseCredentialAsync(ceoId, Guid.NewGuid()) &&
     await management.CanUseCredentialAsync(secondMemberId, credentialId), "stale transfer leaves destination intact");
 await management.TransferAssignmentAsync(ceoId, credentialId, secondMemberId, member.Id);
 Check(await management.CanUseCredentialAsync(member.Id, credentialId), "transfer restores original assignment");
+await management.ReplaceAssignmentsAsync(ceoId, credentialId, [member.Id], [secondMemberId]);
+Check(!await management.CanUseCredentialAsync(member.Id, credentialId) &&
+    await management.CanUseCredentialAsync(secondMemberId, credentialId), "replacement changes complete assignment set");
+try
+{
+    await management.ReplaceAssignmentsAsync(ceoId, credentialId, [member.Id], [ceoId]);
+    throw new Exception("stale replacement succeeded");
+}
+catch (InvalidOperationException) { }
+Check(await management.CanUseCredentialAsync(secondMemberId, credentialId), "stale replacement keeps assignments");
+try
+{
+    await management.ReplaceAssignmentsAsync(ceoId, credentialId, [secondMemberId], [member.Id, Guid.NewGuid()]);
+    throw new Exception("invalid destination accepted");
+}
+catch (ArgumentException) { }
+Check(await management.CanUseCredentialAsync(secondMemberId, credentialId) &&
+    !await management.CanUseCredentialAsync(member.Id, credentialId), "invalid batch has no partial grants");
+await management.ReplaceAssignmentsAsync(ceoId, credentialId, [secondMemberId], [member.Id]);
 Check(await management.CanUseCredentialAsync(member.Id, credentialId), "assigned employee can use active credential");
 Check((await management.ListCredentialsAsync(member.Id)).Single().Id == credentialId,
     "employee sees assigned active credential metadata");
@@ -163,7 +196,7 @@ try
     throw new Exception("employee gained admin rights");
 }
 catch (UnauthorizedAccessException) { }
-Console.WriteLine("SPRE application checks passed (44 assertions).");
+Console.WriteLine("SPRE application checks passed (51 assertions).");
 
 static void Check(bool condition, string name)
 {

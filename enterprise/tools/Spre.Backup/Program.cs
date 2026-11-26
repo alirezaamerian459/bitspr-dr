@@ -86,6 +86,13 @@ try
             command.CommandText = "PRAGMA integrity_check;";
             if (!string.Equals(command.ExecuteScalar()?.ToString(), "ok", StringComparison.Ordinal))
                 throw new InvalidDataException("Restored SQLite integrity check failed.");
+            command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'Sessions';";
+            if (Convert.ToInt64(command.ExecuteScalar()) == 1)
+            {
+                // Never revive bearer tokens captured before a later revocation or employee reset.
+                command.CommandText = "DELETE FROM Sessions;";
+                command.ExecuteNonQuery();
+            }
         }
         File.Move(temporary, output);
         Console.WriteLine("Backup authenticated and restored to a new database path.");

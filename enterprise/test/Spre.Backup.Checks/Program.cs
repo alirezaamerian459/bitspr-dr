@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Spre.Persistence;
 
 var root = Path.Combine(Path.GetTempPath(), $"spre-backup-check-{Guid.NewGuid():N}");
 Directory.CreateDirectory(root);
@@ -12,6 +14,21 @@ var tool = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
     "../../../../../tools/Spre.Backup/bin/Debug/net8.0/Spre.Backup.dll"));
 try
 {
+    var organizationId = Guid.NewGuid();
+    var memberId = Guid.NewGuid();
+    var schemaOptions = new DbContextOptionsBuilder<EnterpriseDbContext>()
+        .UseSqlite($"Data Source={source};Pooling=False").Options;
+    using (var context = new EnterpriseDbContext(schemaOptions))
+    {
+        context.Database.EnsureCreated();
+        context.Organizations.Add(new OrganizationRow { Id = organizationId, Name = "Synthetic organization" });
+        context.Members.Add(new MemberRow { Id = memberId, OrganizationId = organizationId,
+            Username = "synthetic-suspended", PasswordHash = "synthetic-unused-hash", Role = 0, State = 2 });
+        context.Sessions.Add(new SessionRow { Id = Guid.NewGuid(), OrganizationId = organizationId,
+            MemberId = memberId, TokenHash = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),
+            ExpiresAtUnixSeconds = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds() });
+        context.SaveChanges();
+    }
     using (var db = new SqliteConnection($"Data Source={source};Pooling=False"))
     {
         db.Open();
@@ -32,6 +49,10 @@ try
         using var command = db.CreateCommand();
         command.CommandText = "SELECT value FROM probe";
         Check(command.ExecuteScalar()?.ToString() == "synthetic-marker", "restored data matches");
+        command.CommandText = "SELECT COUNT(*) FROM Sessions";
+        Check(Convert.ToInt64(command.ExecuteScalar()) == 0, "restore clears pre-existing sessions");
+        command.CommandText = "SELECT State FROM Members WHERE Username = 'synthetic-suspended'";
+        Check(Convert.ToInt32(command.ExecuteScalar()) == 2, "restore preserves recorded suspension");
     }
     Check(await Run("restore", encrypted, restored, passphrase) != 0,
         "restore refuses to overwrite existing database");
@@ -41,7 +62,7 @@ try
     await File.WriteAllBytesAsync(tampered, bytes);
     Check(await Run("restore", tampered, badRestore, passphrase) != 0 && !File.Exists(badRestore),
         "tampered backup cannot restore");
-    Console.WriteLine("SPRE backup checks passed (6 assertions).");
+    Console.WriteLine("SPRE backup checks passed (9 assertions).");
 }
 finally
 {

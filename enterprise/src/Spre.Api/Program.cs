@@ -93,6 +93,20 @@ app.MapGet("/api/v1/me", async (HttpContext context, SessionService sessions) =>
     return actor is null ? Results.Unauthorized() : Results.Ok(actor);
 });
 
+app.MapGet("/api/v1/me/sessions", async (HttpContext context, SessionService sessions) =>
+{
+    var actor = await ResolveActor(context, sessions);
+    if (actor is null) return Results.Unauthorized();
+    return Results.Ok(await sessions.ListOwnAsync(actor.Id, context.Request.Headers.Authorization.ToString()[7..]));
+});
+
+app.MapDelete("/api/v1/me/sessions/{id:guid}", async (HttpContext context, Guid id, SessionService sessions) =>
+{
+    if (await ResolveActor(context, sessions) is null) return Results.Unauthorized();
+    return await sessions.RevokeOwnAsync(context.Request.Headers.Authorization.ToString()[7..], id)
+        ? Results.NoContent() : Results.NotFound();
+});
+
 app.MapPost("/api/v1/logout", async (HttpContext context, SessionService sessions) =>
 {
     var header = context.Request.Headers.Authorization.ToString();
@@ -208,6 +222,24 @@ app.MapPost("/api/v1/credentials/{id:guid}/assignments/{memberId:guid}", async (
     HttpContext context, Guid id, Guid memberId, AssignmentRequest request, SessionService sessions,
     OrganizationManagementService management) =>
     await UpdateAssignment(context, id, memberId, request, sessions, management));
+
+app.MapPut("/api/v1/credentials/{id:guid}/assignments", async (HttpContext context, Guid id,
+    ReplaceAssignmentsRequest request, SessionService sessions, OrganizationManagementService management) =>
+{
+    var actor = await ResolveActor(context, sessions);
+    if (actor is null) return Results.Unauthorized();
+    if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+    if (!await management.VerifyAdministratorPasswordAsync(actor.Id, request.CurrentPassword))
+        return Results.BadRequest(new { error = "invalid_password" });
+    try
+    {
+        await management.ReplaceAssignmentsAsync(actor.Id, id, request.ExpectedMemberIds, request.MemberIds);
+        return Results.NoContent();
+    }
+    catch (KeyNotFoundException) { return Results.NotFound(); }
+    catch (InvalidOperationException) { return Results.Conflict(new { error = "conflict" }); }
+    catch (ArgumentException) { return Results.BadRequest(new { error = "invalid_input" }); }
+});
 
 app.MapPost("/api/v1/credentials/{id:guid}/transfer", async (HttpContext context, Guid id,
     TransferAssignmentRequest request, SessionService sessions, OrganizationManagementService management) =>
@@ -325,5 +357,6 @@ internal sealed record ResetPasswordRequest(string TemporaryPassword, string Cur
 internal sealed record ChangeProfileRequest(string CurrentPassword, string Username, string? NewPassword);
 internal sealed record ChangeCredentialStateRequest(string State, string CurrentPassword);
 internal sealed record AssignmentRequest(bool Assigned, string CurrentPassword);
+internal sealed record ReplaceAssignmentsRequest(Guid[] ExpectedMemberIds, Guid[] MemberIds, string CurrentPassword);
 internal sealed record TransferAssignmentRequest(Guid FromMemberId, Guid ToMemberId, string CurrentPassword);
 internal sealed record AdminPasswordRequest(string CurrentPassword);
