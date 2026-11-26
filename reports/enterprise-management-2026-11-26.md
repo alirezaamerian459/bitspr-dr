@@ -1,0 +1,19 @@
+# Enterprise management implementation report — 2026-11-26
+
+Scope: authorized local enterprise management prototype, preserving the Bitwarden Clients resolver checkout. Visual direction uses the Bitwarden vault's compact navigation, blue actions and clear lists, informed by a ui-ux-pro-max design-system search. The product is labeled SPR Enterprise.
+
+Implemented: organization-scoped employee listing, suspension, reactivation, removal, role change and password reset; self-service username and password change; server session revocation; credential metadata listing, state and assignments; latest-100 audit view; loopback dashboard with sign-in and first-password screens. These controls do not create or use WebAuthn credentials. Inactive members cannot resolve sessions. Employee requests cannot invoke administrator operations. Last active administrator cannot be suspended, removed or demoted.
+
+Verification:
+
+- `dotnet build enterprise/src/Spre.Api/Spre.Api.csproj --no-restore` — passed, zero warnings/errors.
+- `dotnet run --project enterprise/test/Spre.Domain.Checks/Spre.Domain.Checks.csproj --no-restore` — passed, 12 assertions.
+- `dotnet run --project enterprise/test/Spre.Persistence.Checks/Spre.Persistence.Checks.csproj --no-restore` — passed, four constraints.
+- `dotnet run --project enterprise/test/Spre.Application.Checks/Spre.Application.Checks.csproj --no-restore` — passed, 26 assertions, including cross-organization denial.
+- `pwsh -NoProfile -File enterprise/test/smoke-api.ps1` — passed dashboard serving, CEO identity, onboarding, employee admin denial, suspension.
+- `node --check enterprise/src/Spre.Api/wwwroot/app.js` — passed.
+- In-app browser inspection — local sign-in and first-password screens rendered and had labeled controls. `agent-browser` auto-launch failed before inspection; the in-app browser was used for those two screens. Authenticated dashboard and responsive visual QA were not performed.
+
+Findings fixed during verification: SQLite cannot translate audit `DateTimeOffset` ordering; local sorting now works but requires database-side pagination for scale. The web root was missing in executable output; the project copies static assets and sets the web root at builder creation. `Results.Forbid()` caused an HTTP 500 without an authentication scheme; explicit 403 responses now preserve the API contract. The Windows Event Log provider could not write in the local sandbox; the prototype uses console logging.
+
+Remaining: the central credential service and browser extension adapter require provider/WebAuthn feasibility and an independent security review. MFA, remote TLS, protected key custody, database migrations, secure backup/restore, production authorization, licensing and real-account testing remain open. The local API must stay loopback-only; it is not ready for employee use or production.

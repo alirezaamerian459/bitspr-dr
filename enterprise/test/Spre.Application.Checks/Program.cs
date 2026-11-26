@@ -42,6 +42,77 @@ Check(await sessions.ResolveAsync(Convert.ToBase64String(RandomNumberGenerator.G
     "unknown token denied");
 await sessions.RevokeMemberAsync(member.Id);
 Check(await sessions.ResolveAsync(token) is null, "revoked session denied");
+var management = new OrganizationManagementService(db, hasher, sessions, TimeProvider.System);
+Check((await management.ListEmployeesAsync(ceoId)).Count == 2, "admin lists organization members");
+try
+{
+    await management.ListEmployeesAsync(member.Id);
+    throw new Exception("employee listed organization members");
+}
+catch (UnauthorizedAccessException) { }
+var newSession = await sessions.CreateAsync(member.Id);
+await management.ChangeEmployeeStateAsync(ceoId, member.Id, MemberState.Suspended);
+Check(await sessions.ResolveAsync(newSession) is null, "suspension revokes session");
+await management.ChangeEmployeeStateAsync(ceoId, member.Id, MemberState.Active);
+Check((await management.ListEmployeesAsync(ceoId)).Single(e => e.Id == member.Id).State == MemberState.Active,
+    "reactivation restores identity");
+var credentialId = Guid.NewGuid();
+db.Credentials.Add(new CredentialRow { Id = credentialId, OrganizationId = orgId, CreatorId = ceoId,
+    RelyingPartyId = "example.test", AccountLabel = "Synthetic passkey", State = (int)CredentialState.Active });
+await db.SaveChangesAsync();
+await management.SetAssignmentAsync(ceoId, credentialId, member.Id, true);
+Check((await management.ListCredentialsAsync(member.Id)).Single().Id == credentialId,
+    "employee sees assigned active credential metadata");
+await management.SetCredentialStateAsync(ceoId, credentialId, CredentialState.Disabled);
+Check((await management.ListCredentialsAsync(member.Id)).Count == 0,
+    "disabled credential hidden from employee");
+await management.SetCredentialStateAsync(ceoId, credentialId, CredentialState.Active);
+await management.SetAssignmentAsync(ceoId, credentialId, member.Id, false);
+Check((await management.ListCredentialsAsync(member.Id)).Count == 0,
+    "unassigned credential hidden from employee");
+try
+{
+    await management.ChangeEmployeeStateAsync(ceoId, ceoId, MemberState.Suspended);
+    throw new Exception("last administrator suspended");
+}
+catch (InvalidOperationException) { }
+var profileSession = await sessions.CreateAsync(member.Id);
+var replacementUsername = "alice-renamed";
+await management.ChangeOwnCredentialsAsync(member.Id, permanent, replacementUsername, "");
+Check(await sessions.ResolveAsync(profileSession) is null, "profile change revokes session");
+Check((await management.ListEmployeesAsync(ceoId)).Single(e => e.Id == member.Id).Username == replacementUsername,
+    "username changes without changing member ID");
+await management.ResetEmployeePasswordAsync(ceoId, member.Id,
+    Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
+Check((await management.ListEmployeesAsync(ceoId)).Single(e => e.Id == member.Id).State == MemberState.Invited,
+    "admin reset requires first password change");
+Check((await management.ListAuditAsync(ceoId)).Count >= 8, "management actions audited");
+var otherOrgId = Guid.NewGuid();
+var otherMemberId = Guid.NewGuid();
+db.Organizations.Add(new OrganizationRow { Id = otherOrgId, Name = "Other synthetic organization" });
+db.Members.Add(new MemberRow { Id = otherMemberId, OrganizationId = otherOrgId,
+    Username = "outsider", PasswordHash = "synthetic-hash", Role = (int)MemberRole.Employee,
+    State = (int)MemberState.Active });
+await db.SaveChangesAsync();
+try
+{
+    await management.ChangeEmployeeStateAsync(ceoId, otherMemberId, MemberState.Suspended);
+    throw new Exception("cross-organization state change succeeded");
+}
+catch (KeyNotFoundException) { }
+try
+{
+    await management.SetAssignmentAsync(ceoId, credentialId, otherMemberId, true);
+    throw new Exception("cross-organization assignment succeeded");
+}
+catch (KeyNotFoundException) { }
+try
+{
+    await management.ChangeRoleAsync(ceoId, ceoId, MemberRole.Employee);
+    throw new Exception("last administrator demoted");
+}
+catch (InvalidOperationException) { }
+Check((await management.ListEmployeesAsync(ceoId)).Count == 2, "other organization not listed");
 var employeeTemp = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 try
 {
@@ -49,7 +120,7 @@ try
     throw new Exception("employee gained admin rights");
 }
 catch (UnauthorizedAccessException) { }
-Console.WriteLine("SPRE application checks passed (11 assertions).");
+Console.WriteLine("SPRE application checks passed (26 assertions).");
 
 static void Check(bool condition, string name)
 {

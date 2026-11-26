@@ -1,11 +1,18 @@
 using Microsoft.AspNetCore.Identity;
+using System.Net;
 using System.Threading.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Spre.Application;
 using Spre.Domain;
 using Spre.Persistence;
 
-var builder = WebApplication.CreateBuilder(args);
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    WebRootPath = Path.Combine(AppContext.BaseDirectory, "wwwroot")
+});
+builder.Logging.ClearProviders();
+builder.Logging.AddConsole();
 builder.WebHost.UseUrls("http://127.0.0.1:5274");
 var databasePath = Environment.GetEnvironmentVariable("SPRE_DEV_DB_PATH")
     ?? Path.Combine(AppContext.BaseDirectory, "spre-development.db");
@@ -15,6 +22,7 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<IPasswordHasher<MemberRow>, PasswordHasher<MemberRow>>();
 builder.Services.AddScoped<EmployeeIdentityService>();
 builder.Services.AddScoped<SessionService>();
+builder.Services.AddScoped<OrganizationManagementService>();
 builder.Services.AddRateLimiter(options => options.AddPolicy("authentication", context =>
     RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
@@ -24,7 +32,25 @@ builder.Services.AddRateLimiter(options => options.AddPolicy("authentication", c
         })));
 
 var app = builder.Build();
+app.Use(async (context, next) =>
+{
+    if (context.Connection.RemoteIpAddress is not { } remoteAddress ||
+        !IPAddress.IsLoopback(remoteAddress))
+    {
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        return;
+    }
+    context.Response.Headers.CacheControl = "no-store";
+    context.Response.Headers.XContentTypeOptions = "nosniff";
+    context.Response.Headers.XFrameOptions = "DENY";
+    context.Response.Headers.ContentSecurityPolicy =
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
+        "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+    await next();
+});
 app.UseRateLimiter();
+app.UseDefaultFiles();
+app.UseStaticFiles();
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<EnterpriseDbContext>();
@@ -67,6 +93,115 @@ app.MapGet("/api/v1/me", async (HttpContext context, SessionService sessions) =>
     return actor is null ? Results.Unauthorized() : Results.Ok(actor);
 });
 
+app.MapPost("/api/v1/logout", async (HttpContext context, SessionService sessions) =>
+{
+    var header = context.Request.Headers.Authorization.ToString();
+    if (header.StartsWith("Bearer ", StringComparison.Ordinal))
+        await sessions.RevokeTokenAsync(header[7..]);
+    return Results.NoContent();
+});
+
+app.MapGet("/api/v1/employees", async (HttpContext context, SessionService sessions,
+    OrganizationManagementService management) =>
+{
+    var actor = await ResolveActor(context, sessions);
+    if (actor is null) return Results.Unauthorized();
+    if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+    return Results.Ok(await management.ListEmployeesAsync(actor.Id));
+});
+
+app.MapPatch("/api/v1/employees/{id:guid}/state", async (HttpContext context, Guid id,
+    ChangeStateRequest request, SessionService sessions, OrganizationManagementService management) =>
+{
+    var actor = await ResolveActor(context, sessions);
+    if (actor is null) return Results.Unauthorized();
+    if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+    if (!Enum.TryParse<MemberState>(request.State, true, out var state))
+        return Results.BadRequest(new { error = "invalid_state" });
+    try { return Results.Ok(await management.ChangeEmployeeStateAsync(actor.Id, id, state)); }
+    catch (KeyNotFoundException) { return Results.NotFound(); }
+    catch (InvalidOperationException) { return Results.Conflict(new { error = "invalid_transition" }); }
+    catch (ArgumentException) { return Results.BadRequest(new { error = "invalid_state" }); }
+});
+
+app.MapPatch("/api/v1/employees/{id:guid}/role", async (HttpContext context, Guid id,
+    ChangeRoleRequest request, SessionService sessions, OrganizationManagementService management) =>
+{
+    var actor = await ResolveActor(context, sessions);
+    if (actor is null) return Results.Unauthorized();
+    if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+    if (!Enum.TryParse<MemberRole>(request.Role, true, out var role))
+        return Results.BadRequest(new { error = "invalid_role" });
+    try { return Results.Ok(await management.ChangeRoleAsync(actor.Id, id, role)); }
+    catch (KeyNotFoundException) { return Results.NotFound(); }
+    catch (InvalidOperationException) { return Results.Conflict(new { error = "invalid_transition" }); }
+    catch (ArgumentException) { return Results.BadRequest(new { error = "invalid_role" }); }
+});
+
+app.MapPost("/api/v1/employees/{id:guid}/reset-password", async (HttpContext context, Guid id,
+    ResetPasswordRequest request, SessionService sessions, OrganizationManagementService management) =>
+{
+    var actor = await ResolveActor(context, sessions);
+    if (actor is null) return Results.Unauthorized();
+    if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+    try { await management.ResetEmployeePasswordAsync(actor.Id, id, request.TemporaryPassword);
+        return Results.NoContent(); }
+    catch (KeyNotFoundException) { return Results.NotFound(); }
+    catch (InvalidOperationException) { return Results.Conflict(new { error = "invalid_transition" }); }
+    catch (ArgumentException) { return Results.BadRequest(new { error = "invalid_input" }); }
+});
+
+app.MapPut("/api/v1/me/profile", async (HttpContext context, ChangeProfileRequest request,
+    SessionService sessions, OrganizationManagementService management) =>
+{
+    var actor = await ResolveActor(context, sessions);
+    if (actor is null) return Results.Unauthorized();
+    try { return Results.Ok(await management.ChangeOwnCredentialsAsync(actor.Id,
+        request.CurrentPassword, request.Username, request.NewPassword ?? "")); }
+    catch (UnauthorizedAccessException) { return Results.Unauthorized(); }
+    catch (ArgumentException) { return Results.BadRequest(new { error = "invalid_input" }); }
+    catch (InvalidOperationException) { return Results.Conflict(new { error = "conflict" }); }
+});
+
+app.MapGet("/api/v1/credentials", async (HttpContext context, SessionService sessions,
+    OrganizationManagementService management) =>
+{
+    var actor = await ResolveActor(context, sessions);
+    return actor is null ? Results.Unauthorized() : Results.Ok(await management.ListCredentialsAsync(actor.Id));
+});
+
+app.MapPut("/api/v1/credentials/{id:guid}/assignments/{memberId:guid}", async (
+    HttpContext context, Guid id, Guid memberId, SessionService sessions,
+    OrganizationManagementService management) =>
+    await UpdateAssignment(context, id, memberId, true, sessions, management));
+app.MapDelete("/api/v1/credentials/{id:guid}/assignments/{memberId:guid}", async (
+    HttpContext context, Guid id, Guid memberId, SessionService sessions,
+    OrganizationManagementService management) =>
+    await UpdateAssignment(context, id, memberId, false, sessions, management));
+
+app.MapPatch("/api/v1/credentials/{id:guid}/state", async (HttpContext context, Guid id,
+    ChangeCredentialStateRequest request, SessionService sessions, OrganizationManagementService management) =>
+{
+    var actor = await ResolveActor(context, sessions);
+    if (actor is null) return Results.Unauthorized();
+    if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+    if (!Enum.TryParse<CredentialState>(request.State, true, out var state))
+        return Results.BadRequest(new { error = "invalid_state" });
+    try { return Results.Ok(await management.SetCredentialStateAsync(actor.Id, id, state)); }
+    catch (KeyNotFoundException) { return Results.NotFound(); }
+    catch (InvalidOperationException) { return Results.Conflict(new { error = "invalid_transition" }); }
+    catch (ArgumentException) { return Results.BadRequest(new { error = "invalid_state" }); }
+});
+
+app.MapGet("/api/v1/audit", async (HttpContext context, SessionService sessions,
+    OrganizationManagementService management) =>
+{
+    var actor = await ResolveActor(context, sessions);
+    if (actor is null) return Results.Unauthorized();
+    if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+    return Results.Ok(await management.ListAuditAsync(actor.Id));
+});
+
 app.MapPost("/api/v1/employees", async (HttpContext context, CreateEmployeeRequest request,
     SessionService sessions, EmployeeIdentityService identities) =>
 {
@@ -77,7 +212,7 @@ app.MapPost("/api/v1/employees", async (HttpContext context, CreateEmployeeReque
         var employee = await identities.CreateEmployeeAsync(actor.Id, request.Username, request.TemporaryPassword);
         return Results.Created($"/api/v1/employees/{employee.Id}", employee);
     }
-    catch (UnauthorizedAccessException) { return Results.Forbid(); }
+    catch (UnauthorizedAccessException) { return Results.StatusCode(403); }
     catch (ArgumentException) { return Results.BadRequest(new { error = "invalid_input" }); }
     catch (DbUpdateException) { return Results.Conflict(new { error = "conflict" }); }
 });
@@ -108,6 +243,23 @@ static async Task<MemberSummary?> ResolveActor(HttpContext context, SessionServi
         ? await sessions.ResolveAsync(header[7..]) : null;
 }
 
+static async Task<IResult> UpdateAssignment(HttpContext context, Guid credentialId, Guid memberId,
+    bool assigned, SessionService sessions, OrganizationManagementService management)
+{
+    var actor = await ResolveActor(context, sessions);
+    if (actor is null) return Results.Unauthorized();
+    if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+    try { await management.SetAssignmentAsync(actor.Id, credentialId, memberId, assigned);
+        return Results.NoContent(); }
+    catch (KeyNotFoundException) { return Results.NotFound(); }
+    catch (InvalidOperationException) { return Results.Conflict(new { error = "invalid_transition" }); }
+}
+
 internal sealed record LoginRequest(string Username, string Password);
 internal sealed record CreateEmployeeRequest(string Username, string TemporaryPassword);
 internal sealed record FirstPasswordChangeRequest(string Username, string TemporaryPassword, string NewPassword);
+internal sealed record ChangeStateRequest(string State);
+internal sealed record ChangeRoleRequest(string Role);
+internal sealed record ResetPasswordRequest(string TemporaryPassword);
+internal sealed record ChangeProfileRequest(string CurrentPassword, string Username, string? NewPassword);
+internal sealed record ChangeCredentialStateRequest(string State);

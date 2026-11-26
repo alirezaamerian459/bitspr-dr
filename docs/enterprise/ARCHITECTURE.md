@@ -1,8 +1,8 @@
 # Proposed enterprise architecture
 
-Status: candidate, feasibility and owner approval pending.
+Status: local management service and dashboard implemented; central authenticator feasibility and production architecture review pending.
 
-The existing Bitwarden Clients fork at commit `db029043d21a970b150468e8fc6641a56d591239` supplies the current SPR browser client. A separate management service, database and protected credential boundary are proposed. No server checkout or supported central authenticator seam has been verified.
+The existing Bitwarden Clients fork at commit `db029043d21a970b150468e8fc6641a56d591239` supplies the current SPR browser client. A separate loopback management service, SQLite development database and dashboard now exist. The protected credential boundary remains proposed. No Bitwarden server checkout or supported central authenticator seam has been verified.
 
 ```mermaid
 flowchart LR

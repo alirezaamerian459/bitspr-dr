@@ -1,10 +1,10 @@
-# Smart Passkey Resolver Enterprise planning index
+# Smart Passkey Resolver Enterprise
 
-Status: planning proposal, owner review pending. The working SPR browser extension remains the baseline. This package translates the supplied v3 specification into a separate company credential management project. No enterprise application code or deployment is authorized by this package.
+Status: local management prototype under implementation. The owner directly authorized implementation after supplying the v3 specification. The working SPR browser extension remains the baseline. The management API and dashboard are separate from the Bitwarden Clients checkout. There is no production deployment or central passkey signing service.
 
-Read [project status](../PROJECT_STATUS.md), then [requirements](PROJECT_SPEC.md), [architecture](ARCHITECTURE.md), [security](SECURITY.md), [stack](STACK.md), [data and API](DATA_AND_API.md), [operations](OPERATIONS.md), [testing](TESTING.md) and the [enterprise roadmap](../../planning/enterprise/ROADMAP.md). The supplied `Smart_Passkey_Resolver_Master_Specification_v3.txt` is the bootstrap source. IDs below remain authoritative for traceability.
+Read [project status](../PROJECT_STATUS.md), then [requirements](PROJECT_SPEC.md), [architecture](ARCHITECTURE.md), [security](SECURITY.md), [stack](STACK.md), [data and API](DATA_AND_API.md), [operations](OPERATIONS.md), [testing](TESTING.md), the [WebAuthn feasibility checkpoint](WEBAUTHN_FEASIBILITY.md) and the [enterprise roadmap](../../planning/enterprise/ROADMAP.md). The supplied `Smart_Passkey_Resolver_Master_Specification_v3.txt` is the bootstrap source. IDs below remain authoritative for traceability.
 
-The current checkout is Bitwarden Clients, not a verified Bitwarden server checkout. Central organizational passkey custody and WebAuthn compatibility are unverified. No provider signing or registration design may be implemented until the feasibility gate passes.
+The current checkout is Bitwarden Clients, not a verified Bitwarden server checkout. Central organizational passkey custody and WebAuthn compatibility are unverified. No provider signing or registration design may be implemented until the feasibility gate passes. The dashboard draws from Bitwarden's compact vault layout and color cues while identifying itself as SPR Enterprise.
 
 ## Decisions for owner review
 

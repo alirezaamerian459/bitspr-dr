@@ -5,7 +5,7 @@ using Spre.Persistence;
 
 namespace Spre.Application;
 
-public sealed record MemberSummary(Guid Id, Guid OrganizationId, string Username, MemberState State);
+public sealed record MemberSummary(Guid Id, Guid OrganizationId, string Username, MemberRole Role, MemberState State);
 
 /// <summary>Identity workflow core. Callers must resolve actorId from an authenticated server session.</summary>
 public sealed class EmployeeIdentityService(
@@ -34,7 +34,7 @@ public sealed class EmployeeIdentityService(
         database.Members.Add(member);
         database.Audit.Add(NewAudit(actor.OrganizationId, actor.Id, member.Id, "employee.create"));
         await database.SaveChangesAsync(cancellationToken);
-        return new MemberSummary(member.Id, member.OrganizationId, member.Username, MemberState.Invited);
+        return new MemberSummary(member.Id, member.OrganizationId, member.Username, MemberRole.Employee, MemberState.Invited);
     }
 
     public async Task<bool> VerifyInitialCredentialsAsync(
@@ -60,7 +60,7 @@ public sealed class EmployeeIdentityService(
             passwordHasher.VerifyHashedPassword(member, member.PasswordHash, password)
                 == PasswordVerificationResult.Failed)
             return null;
-        return new MemberSummary(member.Id, member.OrganizationId, member.Username, MemberState.Active);
+        return new MemberSummary(member.Id, member.OrganizationId, member.Username, (MemberRole)member.Role, MemberState.Active);
     }
 
     public async Task ChangeInitialPasswordAsync(

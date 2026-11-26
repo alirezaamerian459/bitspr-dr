@@ -1,0 +1,216 @@
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Spre.Domain;
+using Spre.Persistence;
+
+namespace Spre.Application;
+
+public sealed record EmployeeView(Guid Id, string Username, MemberRole Role, MemberState State, bool MustChangePassword);
+public sealed record CredentialView(Guid Id, string RelyingPartyId, string AccountLabel,
+    CredentialState State, Guid CreatorId, IReadOnlyList<Guid> AssignedMemberIds);
+public sealed record AuditView(Guid Id, Guid ActorId, Guid TargetId, string Action, string Result, DateTimeOffset OccurredAtUtc);
+
+/// <summary>Organization-scoped management. Actor IDs must come from resolved server sessions.</summary>
+public sealed class OrganizationManagementService(
+    EnterpriseDbContext database,
+    IPasswordHasher<MemberRow> passwordHasher,
+    SessionService sessions,
+    TimeProvider timeProvider)
+{
+    public async Task<IReadOnlyList<EmployeeView>> ListEmployeesAsync(Guid actorId)
+    {
+        var actor = await RequireAdministratorAsync(actorId);
+        var rows = await database.Members.AsNoTracking()
+            .Where(m => m.OrganizationId == actor.OrganizationId)
+            .OrderBy(m => m.Username).ToListAsync();
+        return rows.Select(View).ToArray();
+    }
+
+    public async Task<IReadOnlyList<CredentialView>> ListCredentialsAsync(Guid actorId)
+    {
+        var actor = await RequireActiveAsync(actorId);
+        var isAdmin = actor.Role == (int)MemberRole.Administrator;
+        var credentials = await database.Credentials.AsNoTracking()
+            .Where(c => c.OrganizationId == actor.OrganizationId &&
+                (isAdmin || (c.State == (int)CredentialState.Active && database.Assignments.Any(a =>
+                    a.OrganizationId == actor.OrganizationId && a.CredentialId == c.Id && a.MemberId == actor.Id))))
+            .OrderBy(c => c.RelyingPartyId).ThenBy(c => c.AccountLabel).ToListAsync();
+        var ids = credentials.Select(c => c.Id).ToArray();
+        var assignments = await database.Assignments.AsNoTracking()
+            .Where(a => a.OrganizationId == actor.OrganizationId && ids.Contains(a.CredentialId))
+            .ToListAsync();
+        return credentials.Select(c => new CredentialView(c.Id, c.RelyingPartyId, c.AccountLabel,
+            (CredentialState)c.State, c.CreatorId,
+            isAdmin ? assignments.Where(a => a.CredentialId == c.Id).Select(a => a.MemberId).ToArray() : [actor.Id]))
+            .ToArray();
+    }
+
+    public async Task<EmployeeView> ChangeEmployeeStateAsync(Guid actorId, Guid targetId, MemberState state)
+    {
+        if (state is not (MemberState.Active or MemberState.Suspended or MemberState.Removed))
+            throw new ArgumentException("Invalid state.");
+        var actor = await RequireAdministratorAsync(actorId);
+        var target = await RequireMemberInOrganizationAsync(actor.OrganizationId, targetId);
+        if (target.State == (int)MemberState.Removed || target.State == (int)MemberState.Invited ||
+            (state == MemberState.Active && target.MustChangePassword))
+            throw new InvalidOperationException("Invalid transition.");
+        if (target.Role == (int)MemberRole.Administrator && state != MemberState.Active)
+            await EnsureAnotherActiveAdministratorAsync(actor.OrganizationId, target.Id);
+        target.State = (int)state;
+        if (state != MemberState.Active) await sessions.RevokeMemberAsync(target.Id);
+        AddAudit(actor, target.Id, $"employee.{state.ToString().ToLowerInvariant()}");
+        await database.SaveChangesAsync();
+        return View(target);
+    }
+
+    public async Task<EmployeeView> ChangeRoleAsync(Guid actorId, Guid targetId, MemberRole role)
+    {
+        if (role is not (MemberRole.Employee or MemberRole.Administrator))
+            throw new ArgumentException("Invalid role.");
+        var actor = await RequireAdministratorAsync(actorId);
+        var target = await RequireMemberInOrganizationAsync(actor.OrganizationId, targetId);
+        if (target.State != (int)MemberState.Active || target.MustChangePassword)
+            throw new InvalidOperationException("Only active members can change role.");
+        if (target.Role == (int)MemberRole.Administrator && role == MemberRole.Employee)
+            await EnsureAnotherActiveAdministratorAsync(actor.OrganizationId, target.Id);
+        target.Role = (int)role;
+        await sessions.RevokeMemberAsync(target.Id);
+        AddAudit(actor, target.Id, $"employee.role.{role.ToString().ToLowerInvariant()}");
+        await database.SaveChangesAsync();
+        return View(target);
+    }
+
+    public async Task ResetEmployeePasswordAsync(Guid actorId, Guid targetId, string temporaryPassword)
+    {
+        ValidatePassword(temporaryPassword);
+        var actor = await RequireAdministratorAsync(actorId);
+        var target = await RequireMemberInOrganizationAsync(actor.OrganizationId, targetId);
+        if (target.State == (int)MemberState.Removed || target.Role == (int)MemberRole.Administrator)
+            throw new InvalidOperationException("This reset is unavailable.");
+        target.PasswordHash = passwordHasher.HashPassword(target, temporaryPassword);
+        target.MustChangePassword = true;
+        target.TemporaryPasswordExpiresUtc = timeProvider.GetUtcNow().AddHours(24);
+        target.State = (int)MemberState.Invited;
+        await sessions.RevokeMemberAsync(target.Id);
+        AddAudit(actor, target.Id, "employee.password_reset");
+        await database.SaveChangesAsync();
+    }
+
+    public async Task<EmployeeView> ChangeOwnCredentialsAsync(Guid actorId, string currentPassword,
+        string username, string newPassword)
+    {
+        var actor = await RequireActiveAsync(actorId);
+        if (passwordHasher.VerifyHashedPassword(actor, actor.PasswordHash, currentPassword)
+            == PasswordVerificationResult.Failed) throw new UnauthorizedAccessException();
+        var normalized = NormalizeUsername(username);
+        if (string.IsNullOrEmpty(newPassword) && normalized == actor.Username)
+            throw new ArgumentException("No change requested.");
+        if (!string.IsNullOrEmpty(newPassword))
+        {
+            ValidatePassword(newPassword);
+            actor.PasswordHash = passwordHasher.HashPassword(actor, newPassword);
+        }
+        if (normalized != actor.Username)
+        {
+            if (await database.Members.AnyAsync(m => m.OrganizationId == actor.OrganizationId &&
+                m.Username == normalized && m.Id != actor.Id)) throw new InvalidOperationException("Username unavailable.");
+            actor.Username = normalized;
+        }
+        AddAudit(actor, actor.Id, "employee.profile_change");
+        await database.SaveChangesAsync();
+        await sessions.RevokeMemberAsync(actor.Id);
+        return View(actor);
+    }
+
+    public async Task SetAssignmentAsync(Guid actorId, Guid credentialId, Guid memberId, bool assigned)
+    {
+        var actor = await RequireAdministratorAsync(actorId);
+        var credential = await database.Credentials.SingleOrDefaultAsync(c => c.Id == credentialId &&
+            c.OrganizationId == actor.OrganizationId) ?? throw new KeyNotFoundException();
+        var member = await RequireMemberInOrganizationAsync(actor.OrganizationId, memberId);
+        if (credential.State != (int)CredentialState.Active || member.State != (int)MemberState.Active)
+            throw new InvalidOperationException("Only active credentials and members can be assigned.");
+        var existing = await database.Assignments.SingleOrDefaultAsync(a =>
+            a.OrganizationId == actor.OrganizationId && a.CredentialId == credentialId && a.MemberId == memberId);
+        if (assigned && existing is null)
+            database.Assignments.Add(new AssignmentRow { OrganizationId = actor.OrganizationId,
+                CredentialId = credentialId, MemberId = memberId });
+        if (!assigned && existing is not null) database.Assignments.Remove(existing);
+        if ((assigned && existing is null) || (!assigned && existing is not null))
+        {
+            AddAudit(actor, credentialId, assigned ? "credential.assign" : "credential.unassign");
+            await database.SaveChangesAsync();
+        }
+    }
+
+    public async Task<CredentialView> SetCredentialStateAsync(Guid actorId, Guid credentialId, CredentialState state)
+    {
+        if (state is not (CredentialState.Active or CredentialState.Disabled or CredentialState.Quarantined))
+            throw new ArgumentException("Invalid state.");
+        var actor = await RequireAdministratorAsync(actorId);
+        var credential = await database.Credentials.SingleOrDefaultAsync(c => c.Id == credentialId &&
+            c.OrganizationId == actor.OrganizationId) ?? throw new KeyNotFoundException();
+        if (credential.State is (int)CredentialState.Pending or (int)CredentialState.Deleted or
+            (int)CredentialState.PendingDeletion) throw new InvalidOperationException("Invalid transition.");
+        credential.State = (int)state;
+        AddAudit(actor, credentialId, $"credential.{state.ToString().ToLowerInvariant()}");
+        await database.SaveChangesAsync();
+        var ids = await database.Assignments.AsNoTracking().Where(a => a.OrganizationId == actor.OrganizationId &&
+            a.CredentialId == credentialId).Select(a => a.MemberId).ToArrayAsync();
+        return new CredentialView(credential.Id, credential.RelyingPartyId, credential.AccountLabel,
+            (CredentialState)credential.State, credential.CreatorId, ids);
+    }
+
+    public async Task<IReadOnlyList<AuditView>> ListAuditAsync(Guid actorId)
+    {
+        var actor = await RequireAdministratorAsync(actorId);
+        var rows = await database.Audit.AsNoTracking()
+            .Where(a => a.OrganizationId == actor.OrganizationId).ToListAsync();
+        return rows.OrderByDescending(a => a.OccurredAtUtc).Take(100)
+            .Select(a => new AuditView(a.Id, a.ActorId, a.TargetId, a.Action, a.Result, a.OccurredAtUtc))
+            .ToArray();
+    }
+
+    private async Task<MemberRow> RequireActiveAsync(Guid id) =>
+        await database.Members.SingleOrDefaultAsync(m => m.Id == id && m.State == (int)MemberState.Active &&
+            !m.MustChangePassword) ?? throw new UnauthorizedAccessException();
+
+    private async Task<MemberRow> RequireAdministratorAsync(Guid id)
+    {
+        var actor = await RequireActiveAsync(id);
+        return actor.Role == (int)MemberRole.Administrator ? actor : throw new UnauthorizedAccessException();
+    }
+
+    private async Task<MemberRow> RequireMemberInOrganizationAsync(Guid organizationId, Guid memberId) =>
+        await database.Members.SingleOrDefaultAsync(m => m.Id == memberId && m.OrganizationId == organizationId)
+            ?? throw new KeyNotFoundException();
+
+    private async Task EnsureAnotherActiveAdministratorAsync(Guid organizationId, Guid excludedId)
+    {
+        if (!await database.Members.AnyAsync(m => m.OrganizationId == organizationId && m.Id != excludedId &&
+            m.Role == (int)MemberRole.Administrator && m.State == (int)MemberState.Active &&
+            !m.MustChangePassword)) throw new InvalidOperationException("Cannot remove the last administrator.");
+    }
+
+    private void AddAudit(MemberRow actor, Guid targetId, string action) => database.Audit.Add(new AuditRow
+    {
+        Id = Guid.NewGuid(), OrganizationId = actor.OrganizationId, ActorId = actor.Id,
+        TargetId = targetId, Action = action, Result = "success", OccurredAtUtc = timeProvider.GetUtcNow()
+    });
+
+    private static EmployeeView View(MemberRow member) => new(member.Id, member.Username,
+        (MemberRole)member.Role, (MemberState)member.State, member.MustChangePassword);
+
+    private static string NormalizeUsername(string username)
+    {
+        var value = username.Trim().ToLowerInvariant();
+        if (value.Length is < 3 or > 128 || value.Any(char.IsControl))
+            throw new ArgumentException("Invalid username.");
+        return value;
+    }
+
+    private static void ValidatePassword(string password)
+    {
+        if (password.Length is < 15 or > 1024) throw new ArgumentException("Invalid password.");
+    }
+}

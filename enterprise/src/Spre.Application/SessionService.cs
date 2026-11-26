@@ -34,7 +34,7 @@ public sealed class SessionService(EnterpriseDbContext database, TimeProvider ti
         if (session is null) return null;
         var member = await database.Members.SingleOrDefaultAsync(m => m.Id == session.MemberId, cancellationToken);
         return member is { State: (int)MemberState.Active, MustChangePassword: false }
-            ? new MemberSummary(member.Id, member.OrganizationId, member.Username, MemberState.Active)
+            ? new MemberSummary(member.Id, member.OrganizationId, member.Username, (MemberRole)member.Role, MemberState.Active)
             : null;
     }
 
@@ -42,6 +42,15 @@ public sealed class SessionService(EnterpriseDbContext database, TimeProvider ti
     {
         var now = timeProvider.GetUtcNow().ToUnixTimeSeconds();
         await database.Sessions.Where(s => s.MemberId == memberId && s.RevokedAtUnixSeconds == null)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.RevokedAtUnixSeconds, now), cancellationToken);
+    }
+
+    public async Task RevokeTokenAsync(string token, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(token) || token.Length > 128) return;
+        var hash = Hash(token);
+        var now = timeProvider.GetUtcNow().ToUnixTimeSeconds();
+        await database.Sessions.Where(s => s.TokenHash == hash && s.RevokedAtUnixSeconds == null)
             .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.RevokedAtUnixSeconds, now), cancellationToken);
     }
 

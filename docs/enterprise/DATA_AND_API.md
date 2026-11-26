@@ -1,7 +1,11 @@
-# Data and API contract draft
+# Data and API contract
 
-Status: proposed; no database or API has been implemented.
+Status: local development implementation. The SQLite schema is created with `EnsureCreated`; a reviewed migration path is still needed before persistent or production use.
 
-Stable IDs identify organizations, employees, credentials and devices. A future relational schema must enforce organization-scoped foreign keys, unique active usernames per organization, nonduplicated active assignments and no cascade deletion of credentials when a member leaves. Credential keys belong outside ordinary metadata tables. Assignment and lifecycle changes require transactions, idempotency and audit.
+The loopback API derives the actor from an opaque bearer session. Implemented routes: `POST /api/v1/login`, `POST /api/v1/logout`, `GET /api/v1/me`, `PUT /api/v1/me/profile`, `POST /api/v1/first-password-change`, employee list/create/state/role/reset, credential metadata list/state/assignment, audit list and `/health`. Employee state and role mutations require an administrator. Employee credential lists contain only active, assigned metadata. No route creates a WebAuthn credential, returns key material, signs an assertion or deletes a provider passkey. The dashboard's credential controls operate only on records already present through a future reviewed integration.
 
-API01–API03: Plan versioned HTTPS endpoints for session/profile, employee lifecycle, permissions, credential metadata/assignments, device approval, audit and health. Every endpoint derives its actor from a validated server session, checks organization and resource scope, validates input and pagination, and returns safe errors. Protected authenticator operations are a separate reviewed boundary. No endpoint returns private keys or existing passwords. Concrete schemas wait for backend and feasibility decisions.
+Admin employee removal is a state transition, not physical deletion. Suspension and role changes revoke server sessions. Assignment changes are idempotent. The audit endpoint currently loads organization events before sorting and returns the latest 100; it needs database-side pagination before scale testing.
+
+Stable IDs identify organizations, employees and credential metadata. The development schema enforces organization-scoped foreign keys, unique usernames per organization, nonduplicated assignments and restricted deletion of referenced rows. Device records and protected credential keys are not implemented. Assignment and lifecycle changes require transaction and concurrency review before production.
+
+API01–API03: Production work still needs HTTPS, MFA, device approval, bounded pagination, secure deployment configuration and a separate reviewed authenticator boundary. No endpoint returns private keys or existing passwords.
