@@ -9,7 +9,7 @@ const { JSDOM } = upstreamRequire("jsdom");
 const source = readFileSync(path.join(__dirname, "../src/Spre.Api/wwwroot/app.js"), "utf8");
 function setup() {
   const dom = new JSDOM('<div id="app"></div>', { url: "http://localhost/", runScripts: "outside-only" });
-  dom.window.eval(source + "\nglobalThis.testApp = { state, task, render, renderAuth, accountPage, handlePortalRequest, clearSession }; ");
+  dom.window.eval(source + "\nglobalThis.testApp = { state, task, render, renderAuth, accountPage, activityPage, handlePortalRequest, clearSession }; ");
   return dom;
 }
 
@@ -28,7 +28,6 @@ test("failed first-password submission keeps the first-password form", async () 
     assert.match(window.document.querySelector('[role="status"]').textContent, /Check the entered values/);
   } finally { dom.window.close(); }
 });
-
 test("cancelling a company approval never requests an authenticator signature", async () => {
   const dom = setup();
   try {
@@ -85,7 +84,6 @@ test("pending action prevents a duplicate mutation and restores controls", async
     assert.equal(dom.window.document.querySelector("button").disabled, false);
   } finally { dom.window.close(); }
 });
-
 test("ending current session signs out the dashboard", async () => {
   const dom = setup();
   try {
@@ -132,5 +130,32 @@ test("MFA enrollment shows recovery codes once and clears the setup key", async 
     [...window.document.querySelectorAll("button")].find(button => button.textContent === "I've saved my recovery codes").click();
     assert.equal(window.testApp.state.recoveryCodes.length, 0);
     assert.equal(window.document.querySelector("textarea"), null);
+  } finally { dom.window.close(); }
+});
+
+test("administrator activity filters are sent to the server", async () => {
+  const dom = setup();
+  try {
+    const { window } = dom;
+    const requests = [];
+    window.fetch = async url => {
+      requests.push(url);
+      const path = url.replace("/api/v1", "");
+      const body = path === "/devices" ? { items: [], available: false } :
+        path === "/managed/status" ? { enabled: false } : [];
+      return { ok: true, status: 200, json: async () => body };
+    };
+    window.testApp.state.me = { id: "synthetic-admin", username: "ceo", role: 1 };
+    window.testApp.state.token = "synthetic-session";
+    window.testApp.state.employees = [{ id: "synthetic-employee", username: "alice", role: 0, state: 1 }];
+    window.testApp.state.page = "activity";
+    window.testApp.render();
+    window.document.querySelector('[name="action"]').value = "employee.create";
+    window.document.querySelector('[name="actorId"]').value = "synthetic-employee";
+    window.document.querySelector(".audit-filters").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const auditRequest = requests.find(url => url.includes("/audit?"));
+    assert.match(auditRequest, /action=employee\.create/);
+    assert.match(auditRequest, /actorId=synthetic-employee/);
   } finally { dom.window.close(); }
 });

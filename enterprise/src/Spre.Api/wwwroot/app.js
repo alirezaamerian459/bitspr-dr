@@ -1,7 +1,7 @@
 "use strict";
 
 const root = document.getElementById("app");
-const state = { token: null, me: null, page: "overview", employees: [], credentials: [], vaults: [], sessions: [], devices: [], devicesAvailable: false, permissions: [], rules: [], managedEnabled: false, audit: [], auditOffset: 0, message: null, firstPasswordChange: false, busy: false, mfaTicket: null, enrollment: null, recoveryCodes: [] };
+const state = { token: null, me: null, page: "overview", employees: [], credentials: [], vaults: [], sessions: [], devices: [], devicesAvailable: false, permissions: [], rules: [], managedEnabled: false, audit: [], auditOffset: 0, auditAction: "", auditActorId: "", auditFrom: "", auditTo: "", message: null, firstPasswordChange: false, busy: false, mfaTicket: null, enrollment: null, recoveryCodes: [] };
 Object.assign(state, { credentialOffset: 0, credentialSearch: "", credentialAssignee: null, summary: null });
 
 function clearSession() {
@@ -13,10 +13,9 @@ function clearSession() {
   state.devices = []; state.devicesAvailable = false;
   state.mfaTicket = null; state.enrollment = null; state.recoveryCodes = [];
   state.permissions = []; state.rules = []; state.managedEnabled = false;
-  state.auditOffset = 0;
+  state.auditOffset = 0; state.auditAction = ""; state.auditActorId = ""; state.auditFrom = ""; state.auditTo = "";
   state.credentialOffset = 0; state.credentialSearch = ""; state.credentialAssignee = null; state.summary = null;
 }
-
 function element(tag, attributes = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(attributes)) {
@@ -38,6 +37,11 @@ const field = (label, name, type = "text", value = "") => {
   const id = `field-${name}`;
   return element("div", { class: "field" }, element("label", { for: id }, label),
     element("input", { id, name, type, value, required: "", autocomplete: type === "password" ? "off" : "on" }));
+};
+const optionalField = (label, name, type = "text", value = "") => {
+  const group = field(label, name, type, value);
+  group.querySelector("input").removeAttribute("required");
+  return group;
 };
 const pill = value => text("span", value, `pill ${String(value).toLowerCase().replace(/\s+/g, "")}`);
 
@@ -99,10 +103,40 @@ async function refresh() {
   const managed = await api("/managed/status"); state.managedEnabled = managed.enabled === true;
   if (state.me.role === 1) {
     [state.employees, state.audit, state.permissions, state.rules] = await Promise.all([
-      api("/employees"), api(`/audit?offset=${state.auditOffset}&limit=50`), api("/managed/permissions"), api("/managed/rules")]);
+      api("/employees"), api(`/audit${auditQuery(true)}`), api("/managed/permissions"), api("/managed/rules")]);
   } else {
-    state.audit = await api(`/me/activity?offset=${state.auditOffset}&limit=50`);
+    state.audit = await api(`/me/activity${auditQuery(true)}`);
   }
+}
+
+function auditQuery(includePage) {
+  const params = new URLSearchParams();
+  if (includePage) { params.set("offset", String(state.auditOffset)); params.set("limit", "50"); }
+  if (state.me?.role === 1) {
+    if (state.auditAction) params.set("action", state.auditAction);
+    if (state.auditActorId) params.set("actorId", state.auditActorId);
+    const from = auditDate(state.auditFrom); if (from) params.set("fromUtc", from);
+    const to = auditDate(state.auditTo); if (to) params.set("toUtc", to);
+  }
+  const query = params.toString();
+  return query ? `?${query}` : "";
+}
+function auditDate(value) {
+  if (!value) return undefined;
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.valueOf()) ? undefined : parsed.toISOString();
+}
+async function downloadAudit() {
+  const response = await fetch(`/api/v1/audit/export${auditQuery(false)}`, {
+    cache: "no-store", credentials: "omit", headers: { Authorization: `Bearer ${state.token}` }
+  });
+  if (response.status === 401) { clearSession(); render(); throw new Error("Your session ended. Sign in again."); }
+  if (!response.ok) throw new Error(response.status === 413 ? "Narrow the audit filters before exporting." : `Request failed (${response.status}).`);
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = element("a", { href: url, download: "audit.csv" });
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 function brand() { return element("div", { class: "brand" }, element("span", { class: "mark", "aria-hidden": "true" }),
@@ -332,10 +366,27 @@ function activityPage() {
     text("td", new Date(item.occurredAtUtc).toLocaleString()), text("td", item.action),
     text("td", item.actorId === state.me.id ? "You" : state.employees.find(e => e.id === item.actorId)?.username || "Former member"),
     text("td", item.targetId === state.me.id ? "You" : state.employees.find(e => e.id === item.targetId)?.username || "Credential or record")))));
+  const toolbar = element("div", { class: "toolbar" }, text("p", state.audit.length ? `Events ${state.auditOffset + 1}–${state.auditOffset + state.audit.length}` : "No events on this page."),
+    element("div", { class: "actions" }, previous, next, state.me.role === 1 ? button("Export CSV", () => task(downloadAudit, "Audit export downloaded."), "btn small") : null));
+  let filters = null;
+  if (state.me.role === 1) {
+    const actor = element("select", { id: "audit-actor", name: "actorId", "aria-label": "Filter by actor" },
+      element("option", { value: "" }, "All actors"),
+      ...state.employees.map(employee => element("option", { value: employee.id }, employee.username)));
+    actor.value = state.auditActorId;
+    filters = element("form", { class: "form-row audit-filters", onSubmit: event => {
+      event.preventDefault(); const data = new FormData(event.currentTarget);
+      state.auditAction = String(data.get("action") || "").trim(); state.auditActorId = String(data.get("actorId") || "");
+      state.auditFrom = String(data.get("from") || ""); state.auditTo = String(data.get("to") || ""); state.auditOffset = 0;
+      task(refresh, "Activity filters applied.");
+    } }, optionalField("Action", "action", "text", state.auditAction),
+    element("div", { class: "field" }, element("label", { for: "audit-actor" }, "Actor"), actor),
+    optionalField("From", "from", "datetime-local", state.auditFrom), optionalField("To", "to", "datetime-local", state.auditTo),
+    element("div", { class: "actions" }, element("button", { type: "submit", class: "btn primary" }, "Apply filters"),
+      button("Clear", () => { state.auditAction = ""; state.auditActorId = ""; state.auditFrom = ""; state.auditTo = ""; state.auditOffset = 0; task(refresh, "Activity filters cleared."); }, "btn")));
+  }
   return element("div", {}, pageHead("Activity", state.me.role === 1 ?
-    "Organization management actions, newest first." : "Your account and access actions, newest first."),
-    element("div", { class: "toolbar" }, text("p", state.audit.length ? `Events ${state.auditOffset + 1}–${state.auditOffset + state.audit.length}` : "No events on this page."),
-      element("div", { class: "actions" }, previous, next)),
+    "Organization management actions, newest first." : "Your account and access actions, newest first."), filters, toolbar,
     element("section", { class: "card table-wrap" }, table,
       state.audit.length ? null : text("p", "No activity yet.", "empty")));
 }

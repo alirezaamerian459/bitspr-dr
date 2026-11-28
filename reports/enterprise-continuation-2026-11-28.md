@@ -10,6 +10,7 @@ This continuation reconciles the original Smart Passkey Resolver Enterprise mast
 - Added administrator-only `/api/v1/audit/export`, producing a UTF-8 CSV containing only audit identifiers, action/result and timestamps. Exports are capped at 10,000 rows and return 413 when a filter is too broad.
 - Added opt-in hourly audit retention through `SPRE_AUDIT_RETENTION_DAYS` (30–3650 days, default disabled). Each pass deletes at most 10,000 expired rows; external tamper-evident storage and the organization’s legal retention decision remain separate requirements.
 - Added synthetic coverage for a 102-record managed inventory split across two pages and HTTP coverage for CSV export and invalid filter handling.
+- Added Bitwarden-inspired administrator Activity controls: action/actor/date filters, clear/apply actions and CSV download. Employee activity remains limited to the caller's own server-scoped view.
 
 ## Verification
 
@@ -18,6 +19,8 @@ This continuation reconciles the original Smart Passkey Resolver Enterprise mast
 - `dotnet run --project enterprise/test/Spre.Http.Checks/Spre.Http.Checks.csproj --no-restore` — passed, 15 assertions.
 - `dotnet run --project enterprise/test/Spre.Application.Checks/Spre.Application.Checks.csproj --no-restore` — passed, 57 assertions, including expired-audit purge behavior.
 - `npm test --workspace @bitwarden/browser -- --runInBand apps/browser/src/autofill/fido2/services/managed-fido2-authenticator.service.spec.ts` — passed, 10 tests.
+- `node --test enterprise/test/dashboard.test.cjs` — passed, 7 dashboard tests, including the administrator filter request path.
+- `node --check enterprise/src/Spre.Api/wwwroot/app.js` — passed.
 - Prettier check and ESLint for the modified managed authenticator files — passed.
 
 ## Still open from the master prompt
