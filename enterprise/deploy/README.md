@@ -44,7 +44,20 @@ Generate reviewable policy files with PowerShell 7:
 
 The script writes files only. A host administrator reviews/imports the Windows `.reg` under HKLM for Chrome, or installs the Linux JSON in `/etc/opt/chrome/policies/managed/`. It does not alter registry or browser policy automatically. Reload policies at `chrome://policy`, confirm `spreManagedMode` and `spreServerOrigin` under this exact extension, reload the extension and refresh both company/provider tabs. The generator's `-Disable` option emits managed mode false. Do not configure a server through untrusted employee input. See [Chromium policy documentation](https://new.chromium.org/administrators/configuring-policy-for-extensions/).
 
-For compatibility testing only, set the server managed flag true and recreate the container. Enroll a native company authenticator, obtain administrator approval and verify the current session with it. Syncable authenticators cannot be approved as unique devices. Connect the company extension from My account and keep that tab open. The extension obtains only a session token; each credential operation still requires a fresh approved authenticator proof. No employee needs the CEO password. Company mode fails closed when disconnected and has no personal-vault signing fallback.
+For compatibility testing only, enable the server managed flag on the isolated HTTPS staging host. The guarded `toggle-managed-staging.sh` helper requires an explicit acknowledgement, backs up `staging.env`, validates the compose configuration and waits for a healthy replacement container:
+
+```sh
+chmod 700 ./toggle-managed-staging.sh
+./toggle-managed-staging.sh --project spre-stage4 --env-file /home/thunder/spre-enterprise/staging.env enable --acknowledge-experimental
+```
+
+Disable it again after the test window, or whenever results are inconclusive:
+
+```sh
+./toggle-managed-staging.sh --project spre-stage4 --env-file /home/thunder/spre-enterprise/staging.env disable
+```
+
+Enroll a native company authenticator, obtain administrator approval and verify the current session with it. Syncable authenticators cannot be approved as unique devices. Connect the company extension from My account and keep that tab open. The extension obtains only a session token; each credential operation still requires a fresh approved authenticator proof. No employee needs the CEO password. Company mode fails closed when disconnected and has no personal-vault signing fallback.
 
 ## Back up all custody assets
 
