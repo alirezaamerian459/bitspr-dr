@@ -163,6 +163,7 @@ Employee activity now labels an administrator actor as **“Organization adminis
 1. Reactivate the test employee if continued testing is needed.
 2. Confirm the CEO sees the employee and audit events in the CEO panel.
 3. Keep managed credentials disabled until the isolated compatibility gate is approved.
+4. Use the guarded `enterprise/deploy/toggle-managed-staging.sh` helper for any staging toggle; it requires an explicit acknowledgement, backs up `staging.env`, validates Compose, and waits for a healthy replacement container. Its refusal path was verified on `spre-stage4` and left managed mode disabled.
 
 ### Next technical gate
 
