@@ -61,8 +61,8 @@ The hosted staging service is healthy and has passed synthetic CEO/employee mana
 - Ubuntu 26.04.1 LTS.
 - Docker Engine 29.10.1.
 - Docker Compose v5.8.1.
-- Active Compose project: `spre-stage2`.
-- Persistent volumes: `spre-stage2_spre_data` and `spre-stage2_spre_keys`.
+- Active Compose project: `spre-stage4`.
+- Persistent volumes: `spre-stage4_spre_data` and `spre-stage4_spre_keys`.
 - Service bound only to `192.168.8.151:8443`.
 - Container health: `healthy`.
 - Automatic restart: enabled (`unless-stopped`).
@@ -88,7 +88,7 @@ The hosted staging service is healthy and has passed synthetic CEO/employee mana
 | Backup | 9 assertions |
 | HTTP | 15 assertions |
 | HTTPS | 26 assertions |
-| Dashboard | 7 tests |
+| Dashboard | 8 tests |
 | Synthetic WebAuthn proof | 8 checks |
 | Resolver regression | 5 checks |
 | Managed browser authenticator Jest suite | 10 tests |

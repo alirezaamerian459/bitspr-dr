@@ -70,7 +70,7 @@ The central company-passkey feature is still deliberately disabled. No productio
 | Backup | 9 assertions passed |
 | HTTP | 15 assertions passed |
 | HTTPS | 26 assertions passed |
-| Dashboard | 7 tests passed |
+| Dashboard | 8 tests passed |
 | Synthetic WebAuthn proof | 8 checks passed |
 | Resolver regression | 5 checks passed |
 | Managed browser authenticator Jest suite | 10 tests passed |
@@ -154,7 +154,7 @@ Earlier local implementation phases P03–P13 have substantial evidence. P16 pro
 
 ### Minor UI follow-up
 
-Employee activity currently labels an administrator actor as **“Former member”** because the employee view does not load administrator identities. This is a wording fallback, not a data-loss or authorization issue. It should be changed to a neutral label such as **“Organization administrator.”**
+Employee activity now labels an administrator actor as **“Organization administrator”** when administrator identities are intentionally not included in the employee-scoped response. The change is covered by the dashboard regression suite and does not alter authorization or audit data.
 
 ## Next steps
 
@@ -162,8 +162,7 @@ Employee activity currently labels an administrator actor as **“Former member�
 
 1. Reactivate the test employee if continued testing is needed.
 2. Confirm the CEO sees the employee and audit events in the CEO panel.
-3. Keep managed credentials disabled.
-4. Fix the neutral employee-activity actor label.
+3. Keep managed credentials disabled until the isolated compatibility gate is approved.
 
 ### Next technical gate
 
