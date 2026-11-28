@@ -434,14 +434,43 @@ app.MapPatch("/api/v1/credentials/{id:guid}/state", async (HttpContext context, 
     catch (ArgumentException) { return Results.BadRequest(new { error = "invalid_state" }); }
 });
 
-app.MapGet("/api/v1/audit", async (HttpContext context, int? offset, int? limit, SessionService sessions,
+app.MapGet("/api/v1/audit", async (HttpContext context, int? offset, int? limit, string? action, Guid? actorId,
+    DateTimeOffset? fromUtc, DateTimeOffset? toUtc, SessionService sessions,
     OrganizationManagementService management) =>
 {
     var actor = await ResolveActor(context, sessions);
     if (actor is null) return Results.Unauthorized();
     if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
-    try { return Results.Ok(await management.ListAuditAsync(actor.Id, offset ?? 0, limit ?? 100)); }
+    try { return Results.Ok(await management.ListAuditAsync(actor.Id, offset ?? 0, limit ?? 100,
+        new AuditFilter(action, actorId, fromUtc, toUtc))); }
     catch (ArgumentException) { return Results.BadRequest(new { error = "invalid_input" }); }
+});
+
+app.MapGet("/api/v1/audit/export", async (HttpContext context, string? action, Guid? actorId,
+    DateTimeOffset? fromUtc, DateTimeOffset? toUtc, SessionService sessions,
+    OrganizationManagementService management) =>
+{
+    var actor = await ResolveActor(context, sessions);
+    if (actor is null) return Results.Unauthorized();
+    if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+    try
+    {
+        var rows = await management.ExportAuditAsync(actor.Id, new AuditFilter(action, actorId, fromUtc, toUtc));
+        var csv = new System.Text.StringBuilder("id,actorId,targetId,action,result,occurredAtUtc\r\n");
+        foreach (var row in rows)
+        {
+            csv.Append(Csv(row.Id.ToString("D"))).Append(',')
+                .Append(Csv(row.ActorId.ToString("D"))).Append(',')
+                .Append(Csv(row.TargetId.ToString("D"))).Append(',')
+                .Append(Csv(row.Action)).Append(',')
+                .Append(Csv(row.Result)).Append(',')
+                .Append(Csv(row.OccurredAtUtc.ToUniversalTime().ToString("O")))
+                .Append("\r\n");
+        }
+        return Results.File(System.Text.Encoding.UTF8.GetBytes(csv.ToString()), "text/csv; charset=utf-8", "audit.csv");
+    }
+    catch (ArgumentException) { return Results.BadRequest(new { error = "invalid_input" }); }
+    catch (InvalidOperationException) { return Results.StatusCode(StatusCodes.Status413PayloadTooLarge); }
 });
 
 app.MapGet("/api/v1/me/activity", async (HttpContext context, int? offset, int? limit, SessionService sessions,
@@ -495,6 +524,8 @@ static async Task<MemberSummary?> ResolveActor(HttpContext context, SessionServi
     return header.StartsWith("Bearer ", StringComparison.Ordinal)
         ? await sessions.ResolveAsync(header[7..]) : null;
 }
+
+static string Csv(string value) => $"\"{value.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
 
 static X509Certificate2 LoadCertificate(string pathSetting, string passwordFileSetting, bool forTls = false)
 {

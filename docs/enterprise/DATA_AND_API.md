@@ -1,6 +1,6 @@
 # Data and API contract
 
-## Current v1 contract — 2026-11-27
+## Current v1 contract — 2026-11-28
 
 The API derives identity from opaque bearer sessions, with mandatory MFA in HTTPS staging. No caller-supplied actor or organization ID grants access. There is no cookie/CORS authentication. Request bodies are bounded to 128 KiB; safe JSON errors use 400/401/403/404/409/429 responses. Endpoint source record declarations define the exact DTOs.
 
@@ -18,7 +18,8 @@ The API derives identity from opaque bearer sessions, with mandatory MFA in HTTP
 | `/credentials/{id}/access`, state/assignments/transfer | Eligibility and admin lifecycle/assignment controls. Atomic replacement compares `expectedMemberIds`; conflict409. No key export. |
 | `/credentials/{id}/deletion` | POST `action` request/cancel/finalize, current password; alternative-access acknowledgement and final exact label. Seven-day retention, local key deletion only. |
 | `/vaults` | Logical assignment counts; employees see own view, admins see active organization members. |
-| `/audit`, `/me/activity` | Organization admin or own actor/target events. Database-side ordering/paging: offset0–10,000, limit1–100/default100. |
+| `/audit`, `/me/activity` | Organization admin or own actor/target events. Database-side ordering/paging: offset0–10,000, limit1–100/default100. Administrator `/audit` accepts exact `action`, `actorId`, `fromUtc` and `toUtc` filters. |
+| `/audit/export` | Administrator-only UTF-8 CSV export of filtered audit rows. Export is bounded to 10,000 rows and returns 413 when the filter is too broad; it contains identifiers, action/result and timestamps only. |
 | `/devices` | Own devices for employees, organization devices for administrators; availability indicates configured HTTPS origin. |
 | `/devices/registration/options`, `/devices/registration/complete` | Password-protected enrollment, expiring session-bound challenge, required native WebAuthn UV, pending approval. |
 | `/devices/{id}/state` | Admin plus password approval/revocation. Syncable authenticators cannot be approved; revoked devices cannot be reactivated. |
@@ -26,6 +27,7 @@ The API derives identity from opaque bearer sessions, with mandatory MFA in HTTP
 | `/managed/status` | Authenticated feature status, explicit provider compatibility unverified. |
 | `/managed/permissions`, `/managed/permissions/{id}`, `/managed/rules` | Admin policy lists/edits, password for edits; explicit register/use denials, exact RP/HTTPS origin pairs and company-ownership acknowledgement. |
 | `/managed/candidates` | POST RP/origin, optional allowed descriptors and advisory exact `accountHint`; requires active device-bound session and effective permissions/assignments. Exact lookup precedes100-result bound; oversize fails rather than truncating uniqueness. |
+| `/managed/candidates/page` | POST the same authorization inputs plus `offset` (0–10,000) and `limit` (1–100). Returns a bounded page and `hasMore`; the extension aggregates pages up to 1,000 candidates and fails closed above that cap. Exact account hints are applied before paging. |
 | `/managed/registration/options`, `/managed/assertion/options` | POST complete validated client data and constrained fields; prepares protected two-minute operation without signing. |
 | `/managed/operations/{id}` | GET own bound details/approval challenge; DELETE cancels pending operation. |
 | `/managed/operations/{id}/complete` | POST fresh company authenticator proof. Transactional authorization/one-use recheck, then public credential response. No raw-hash signing/private-key endpoint. |

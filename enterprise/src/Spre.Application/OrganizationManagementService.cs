@@ -11,6 +11,7 @@ public sealed record CredentialView(Guid Id, string RelyingPartyId, string Accou
     CredentialState State, Guid CreatorId, IReadOnlyList<Guid> AssignedMemberIds, bool HasProtectedKey = false,
     DateTimeOffset? DeletionAvailableAtUtc = null);
 public sealed record AuditView(Guid Id, Guid ActorId, Guid TargetId, string Action, string Result, DateTimeOffset OccurredAtUtc);
+public sealed record AuditFilter(string? Action = null, Guid? ActorId = null, DateTimeOffset? FromUtc = null, DateTimeOffset? ToUtc = null);
 public sealed record VirtualVaultView(Guid MemberId, string Name, int ActiveCredentialCount);
 
 /// <summary>Organization-scoped management. Actor IDs must come from resolved server sessions.</summary>
@@ -314,15 +315,29 @@ public sealed class OrganizationManagementService(
             await database.ProtectedPasskeys.AnyAsync(k => k.Id == credential.Id && k.OrganizationId == actor.OrganizationId));
     }
 
-    public async Task<IReadOnlyList<AuditView>> ListAuditAsync(Guid actorId, int offset = 0, int limit = 100)
+    public async Task<IReadOnlyList<AuditView>> ListAuditAsync(Guid actorId, int offset = 0, int limit = 100,
+        AuditFilter? filter = null)
     {
         ValidateAuditPage(offset, limit);
         var actor = await RequireAdministratorAsync(actorId);
-        return await database.Audit.AsNoTracking()
-            .Where(a => a.OrganizationId == actor.OrganizationId)
+        return await FilterAudit(actor.OrganizationId, filter)
             .OrderByDescending(a => a.OccurredAtUtc).ThenByDescending(a => a.Id).Skip(offset).Take(limit)
             .Select(a => new AuditView(a.Id, a.ActorId, a.TargetId, a.Action, a.Result, a.OccurredAtUtc))
             .ToArrayAsync();
+    }
+
+    public async Task<IReadOnlyList<AuditView>> ExportAuditAsync(Guid actorId, AuditFilter? filter = null,
+        int maximumRows = 10000)
+    {
+        if (maximumRows is < 1 or > 10000) throw new ArgumentException("Invalid audit export limit.");
+        var actor = await RequireAdministratorAsync(actorId);
+        var rows = await FilterAudit(actor.OrganizationId, filter)
+            .OrderByDescending(a => a.OccurredAtUtc).ThenByDescending(a => a.Id)
+            .Take(maximumRows + 1)
+            .Select(a => new AuditView(a.Id, a.ActorId, a.TargetId, a.Action, a.Result, a.OccurredAtUtc))
+            .ToArrayAsync();
+        if (rows.Length > maximumRows) throw new InvalidOperationException("Audit export is too large; narrow the filter.");
+        return rows;
     }
 
     public async Task RequestCredentialDeletionAsync(Guid actorId, Guid credentialId, bool alternativeAccessAcknowledged)
@@ -380,6 +395,20 @@ public sealed class OrganizationManagementService(
     private static void ValidateAuditPage(int offset, int limit)
     {
         if (offset is < 0 or > 10000 || limit is < 1 or > 100) throw new ArgumentException("Invalid audit page.");
+    }
+
+    private IQueryable<AuditRow> FilterAudit(Guid organizationId, AuditFilter? filter)
+    {
+        if (filter?.Action?.Length > 160 || filter?.Action?.Any(char.IsControl) == true)
+            throw new ArgumentException("Invalid audit action filter.");
+        if (filter?.FromUtc is { } from && filter?.ToUtc is { } to && from > to)
+            throw new ArgumentException("Invalid audit time range.");
+        var query = database.Audit.AsNoTracking().Where(a => a.OrganizationId == organizationId);
+        if (!string.IsNullOrWhiteSpace(filter?.Action)) query = query.Where(a => a.Action == filter.Action);
+        if (filter?.ActorId is { } actorId) query = query.Where(a => a.ActorId == actorId);
+        if (filter?.FromUtc is { } fromUtc) query = query.Where(a => a.OccurredAtUtc >= fromUtc);
+        if (filter?.ToUtc is { } toUtc) query = query.Where(a => a.OccurredAtUtc <= toUtc);
+        return query;
     }
 
     private async Task<MemberRow> RequireActiveAsync(Guid id) =>

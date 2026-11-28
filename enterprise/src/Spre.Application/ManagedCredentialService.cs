@@ -16,6 +16,7 @@ public sealed record ManagedRegistrationRequest(string RelyingPartyId, string Cl
     string UserName, int[] Algorithms, string[]? ExcludeCredentialIds = null);
 public sealed record ManagedAssertionRequest(Guid CredentialId, string RelyingPartyId, string ClientDataJson, string[]? AllowCredentialIds = null);
 public sealed record ManagedCandidate(Guid Id, string RelyingPartyId, string UserName, string WebAuthnCredentialId);
+public sealed record ManagedCandidatePage(IReadOnlyList<ManagedCandidate> Candidates, int Offset, int Limit, bool HasMore);
 public sealed record ManagedOperationView(Guid Id, bool Registration, string RelyingPartyId, string Origin,
     string AccountLabel, DateTimeOffset ExpiresAtUtc, DeviceOptions Approval);
 public sealed record ManagedCredentialResult(Guid Id, string CredentialId, string AuthenticatorData,
@@ -36,23 +37,31 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
         await RequirePermissionAsync(member, registration: false);
         await RequireRuleAsync(member.OrganizationId, rpId, origin);
         var allowed = NormalizeIds(allowCredentialIds);
-        var admin = member.Role == (int)MemberRole.Administrator;
         if (accountHint?.Length > 320 || accountHint?.Any(char.IsControl) == true) throw new ArgumentException("Invalid selection hint.");
-        var query = from key in database.ProtectedPasskeys.AsNoTracking()
-            join credential in database.Credentials.AsNoTracking() on key.Id equals credential.Id
-            where key.OrganizationId == member.OrganizationId && credential.RelyingPartyId == rpId &&
-                credential.State == (int)CredentialState.Active &&
-                (allowed.Length == 0 || allowed.Contains(key.WebAuthnCredentialId)) &&
-                (admin || database.Assignments.Any(a => a.OrganizationId == member.OrganizationId &&
-                    a.CredentialId == key.Id && a.MemberId == member.Id))
-            select new { key.Id, credential.RelyingPartyId, key.UserName, key.WebAuthnCredentialId };
-        // Resolve against the complete authorized query before bounding the picker. Truncating
-        // first could turn duplicate exact matches into an apparently unique credential.
-        if (!string.IsNullOrEmpty(accountHint) && await query.AnyAsync(c => c.UserName == accountHint))
-            query = query.Where(c => c.UserName == accountHint);
+        var query = await CandidateQueryAsync(member, rpId, allowed, accountHint);
+        // Keep the legacy response bounded for older clients. New clients should use the
+        // paged endpoint below instead of receiving an ambiguous truncated inventory.
         var results = await query.OrderBy(c => c.Id).Take(101).ToArrayAsync();
         if (results.Length > 100) throw new InvalidOperationException("Narrow the account selection before trying again.");
-        return results.Select(c => new ManagedCandidate(c.Id, c.RelyingPartyId, c.UserName, c.WebAuthnCredentialId)).ToArray();
+        return results.Select(c => new ManagedCandidate(c.Id, rpId, c.UserName, c.WebAuthnCredentialId)).ToArray();
+    }
+
+    public async Task<ManagedCandidatePage> CandidatesPageAsync(Guid actorId, string token, string rpId,
+        string origin, string[]? allowCredentialIds, string? accountHint = null, int offset = 0, int limit = 100)
+    {
+        if (offset is < 0 or > 10000 || limit is < 1 or > 100) throw new ArgumentException("Invalid candidate page.");
+        var (member, _, _) = await RequireDeviceSessionAsync(actorId, token);
+        await RequirePermissionAsync(member, registration: false);
+        await RequireRuleAsync(member.OrganizationId, rpId, origin);
+        var allowed = NormalizeIds(allowCredentialIds);
+        if (accountHint?.Length > 320 || accountHint?.Any(char.IsControl) == true) throw new ArgumentException("Invalid selection hint.");
+        var query = await CandidateQueryAsync(member, rpId, allowed, accountHint);
+        var rows = await query.OrderBy(c => c.Id).Skip(offset).Take(limit + 1).ToArrayAsync();
+        var hasMore = rows.Length > limit;
+        var page = rows.Take(limit)
+            .Select(c => new ManagedCandidate(c.Id, rpId, c.UserName, c.WebAuthnCredentialId))
+            .ToArray();
+        return new ManagedCandidatePage(page, offset, limit, hasMore);
     }
 
     public async Task<ManagedOperationView> BeginRegistrationAsync(Guid actorId, string token, ManagedRegistrationRequest request)
@@ -287,6 +296,24 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
         return ids.Select(id => Encode(Decode(id, 1024))).Distinct().ToArray();
     }
     private static string Encode(byte[] value) => WebEncoders.Base64UrlEncode(value);
+
+    private async Task<IQueryable<ProtectedPasskeyRow>> CandidateQueryAsync(MemberRow member, string rpId,
+        string[] allowed, string? accountHint)
+    {
+        var admin = member.Role == (int)MemberRole.Administrator;
+        var query = database.ProtectedPasskeys.AsNoTracking().Where(key =>
+            key.OrganizationId == member.OrganizationId &&
+            database.Credentials.Any(credential => credential.Id == key.Id && credential.RelyingPartyId == rpId &&
+                credential.State == (int)CredentialState.Active) &&
+            (allowed.Length == 0 || allowed.Contains(key.WebAuthnCredentialId)) &&
+            (admin || database.Assignments.Any(a => a.OrganizationId == member.OrganizationId &&
+                a.CredentialId == key.Id && a.MemberId == member.Id)));
+        // Resolve against the complete authorized query before paging. This preserves exact
+        // account disambiguation even when matching rows are beyond the first page.
+        if (!string.IsNullOrEmpty(accountHint) && await query.AnyAsync(c => c.UserName == accountHint))
+            query = query.Where(c => c.UserName == accountHint);
+        return query;
+    }
     private static byte[] AuthenticatorData(string rpId, byte flags)
     {
         var data = new byte[37]; SHA256.HashData(Encoding.UTF8.GetBytes(rpId)).CopyTo(data, 0); data[32] = flags;

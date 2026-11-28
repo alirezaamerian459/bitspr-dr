@@ -93,6 +93,11 @@ for (var index = 0; index < 101; index++)
 await db.SaveChangesAsync();
 Check((await protectedKeys.CandidatesAsync(employeeId, token, rpId, rpOrigin, [], user.Name)).Count == 2,
     "full authorized inventory preserves duplicate exact matches beyond picker limit");
+var firstCandidatePage = await protectedKeys.CandidatesPageAsync(employeeId, token, rpId, rpOrigin, [], null, 0, 100);
+var secondCandidatePage = await protectedKeys.CandidatesPageAsync(employeeId, token, rpId, rpOrigin, [], null, 100, 100);
+Check(firstCandidatePage.Candidates.Count == 100 && firstCandidatePage.HasMore &&
+    secondCandidatePage.Candidates.Count == 2 && !secondCandidatePage.HasMore,
+    "broad candidate inventory is safely pageable beyond one hundred records");
 await Denied<InvalidOperationException>(async () => { await protectedKeys.CandidatesAsync(employeeId, token, rpId, rpOrigin, []); },
     "oversized picker fails without silently truncating candidates");
 var assertionOperation = await protectedKeys.BeginAssertionAsync(employeeId, token, assertion);

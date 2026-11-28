@@ -158,6 +158,15 @@ try
     client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
     using (var search = await client.GetAsync($"/api/v1/credentials?search={privateSearchMarker}&limit=1"))
         Check(search.IsSuccessStatusCode, "bounded account search available");
+    using (var auditExport = await client.GetAsync("/api/v1/audit/export?limit=100"))
+    {
+        var csv = await auditExport.Content.ReadAsStringAsync();
+        Check(auditExport.IsSuccessStatusCode && auditExport.Content.Headers.ContentType?.MediaType == "text/csv" &&
+            csv.StartsWith("id,actorId,targetId,action,result,occurredAtUtc\r\n", StringComparison.Ordinal),
+            "administrator audit CSV export available");
+    }
+    using (var invalidAuditFilter = await client.GetAsync("/api/v1/audit?action=%01"))
+        Check(invalidAuditFilter.StatusCode == HttpStatusCode.BadRequest, "invalid audit filter denied safely");
     if (https) await VerifyManagedFlow();
     var employeePassword = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
     var employeeNewPassword = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));

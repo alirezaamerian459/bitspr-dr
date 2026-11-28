@@ -18,6 +18,16 @@ internal static class ManagedEndpoints
             if (!enabled) return Disabled();
             return await Run(async () => Results.Ok(await keys.CandidatesAsync(actor.Id, Token(context), request.RelyingPartyId, request.Origin, request.AllowCredentialIds, request.AccountHint)));
         });
+        routes.MapPost("/candidates/page", async (HttpContext context, CandidatePageRequest request,
+            SessionService sessions, ManagedCredentialService keys) =>
+        {
+            var actor = await sessions.ResolveAsync(Token(context));
+            if (actor is null) return Results.Unauthorized();
+            if (!enabled) return Disabled();
+            return await Run(async () => Results.Ok(await keys.CandidatesPageAsync(actor.Id, Token(context),
+                request.RelyingPartyId, request.Origin, request.AllowCredentialIds, request.AccountHint,
+                request.Offset ?? 0, request.Limit ?? 100)));
+        });
         routes.MapPost("/registration/options", async (HttpContext context, ManagedRegistrationRequest request, SessionService sessions, ManagedCredentialService keys) =>
         {
             var actor = await sessions.ResolveAsync(Token(context));
@@ -107,6 +117,8 @@ internal static class ManagedEndpoints
         catch (Microsoft.EntityFrameworkCore.DbUpdateException) { return Results.Conflict(new { error = "conflict" }); }
     }
     private sealed record CandidateRequest(string RelyingPartyId, string Origin, string[]? AllowCredentialIds, string? AccountHint);
+    private sealed record CandidatePageRequest(string RelyingPartyId, string Origin, string[]? AllowCredentialIds,
+        string? AccountHint, int? Offset, int? Limit);
     private sealed record CompleteOperationRequest(AuthenticatorAssertionRawResponse Proof);
     private sealed record PermissionRequest(bool CanRegister, bool CanUse, string CurrentPassword);
     private sealed record RuleRequest(string RelyingPartyId, string Origin, bool Enabled, bool CompanyAccountsAcknowledged, string CurrentPassword);
