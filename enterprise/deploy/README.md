@@ -58,6 +58,12 @@ docker compose --env-file staging.env -f compose.yaml -f compose.maintenance.yam
 
 Choose a new output name each time. The tool verifies decryptability and public-key correspondence before publishing the bundle. Limit: 128 MiB database snapshot, 256 MiB serialized bundle, 128 key-ring files; these limits are not a large-installation backup claim. Temporary plaintext assets exist in protected temporary storage, and deletion does not guarantee secure erasure. Schedule backups/copy encrypted output off-host through your approved operations system; scheduling, retention and RPO/RTO are not configured by this package.
 
+Audit history is retained indefinitely unless `SPRE_AUDIT_RETENTION_DAYS` is explicitly set to
+30–3650. When enabled, the service deletes at most 10,000 events per hourly pass and continues on
+the next pass; the deletion is not a substitute for an external tamper-evident audit sink. Test the
+policy on an isolated copy before enabling it, and define the required legal/security retention
+period with the organization owner.
+
 ## Restore and reconcile
 
 Keep the authoritative service offline during a real recovery. Rehearse first on isolated volumes/host with managed mode disabled. Supply the stable ID of an existing administrator in the backup and a private new temporary-password file. The tool refuses existing restore directories:

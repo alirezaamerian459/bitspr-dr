@@ -53,6 +53,7 @@ var port = Environment.GetEnvironmentVariable("SPRE_PORT") ?? "5274";
 if (!int.TryParse(port, out var portNumber) || portNumber is < 1024 or > 65535)
     throw new InvalidOperationException("SPRE_PORT must be between 1024 and 65535.");
 var requireMfa = Environment.GetEnvironmentVariable("SPRE_REQUIRE_MFA") != "false";
+var auditRetentionDays = ParseAuditRetentionDays();
 Uri? publicOrigin = null;
 if (staging)
 {
@@ -101,6 +102,8 @@ builder.Services.AddScoped<MfaService>();
 builder.Services.AddScoped<DeviceService>();
 builder.Services.AddScoped<ManagedCredentialService>();
 builder.Services.AddScoped<ManagedPolicyService>();
+builder.Services.AddSingleton(new AuditRetentionPolicy(auditRetentionDays));
+builder.Services.AddHostedService<AuditRetentionHostedService>();
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -526,6 +529,15 @@ static async Task<MemberSummary?> ResolveActor(HttpContext context, SessionServi
 }
 
 static string Csv(string value) => $"\"{value.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+
+static int ParseAuditRetentionDays()
+{
+    var value = Environment.GetEnvironmentVariable("SPRE_AUDIT_RETENTION_DAYS");
+    if (string.IsNullOrWhiteSpace(value)) return 0;
+    if (!int.TryParse(value, out var days) || days is < 30 or > 3650)
+        throw new InvalidOperationException("SPRE_AUDIT_RETENTION_DAYS must be empty/0 or between 30 and 3650.");
+    return days;
+}
 
 static X509Certificate2 LoadCertificate(string pathSetting, string passwordFileSetting, bool forTls = false)
 {

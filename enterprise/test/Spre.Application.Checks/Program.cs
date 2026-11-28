@@ -203,7 +203,13 @@ Check((await management.ListCredentialsAsync(ceoId, search: "no-match.example.in
 Check(!(await management.ListCredentialsAsync(ceoId, assigneeId: otherMemberId)).Any(), "foreign vault inventory hidden");
 try { await management.ListCredentialsAsync(ceoId, limit: 101); throw new Exception("unbounded page accepted"); }
 catch (ArgumentException) { }
-Console.WriteLine("SPRE application checks passed (56 assertions).");
+var oldAuditId = Guid.NewGuid();
+db.Audit.Add(new AuditRow { Id = oldAuditId, OrganizationId = orgId, ActorId = ceoId, TargetId = ceoId,
+    Action = "synthetic.old", Result = "success", OccurredAtUtc = DateTimeOffset.UtcNow.AddDays(-31) });
+await db.SaveChangesAsync();
+Check(await AuditRetentionHostedService.PurgeBatchAsync(db, DateTimeOffset.UtcNow, 30) == 1 &&
+    !await db.Audit.AnyAsync(a => a.Id == oldAuditId), "opt-in audit retention purges only expired rows");
+Console.WriteLine("SPRE application checks passed (57 assertions).");
 
 static void Check(bool condition, string name)
 {

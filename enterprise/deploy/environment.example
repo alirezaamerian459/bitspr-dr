@@ -3,5 +3,8 @@ SPRE_RELEASE=development
 SPRE_PUBLIC_ORIGIN=https://vault.example.test:8443
 SPRE_PUBLISH_ADDRESS=127.0.0.1
 SPRE_SECRETS_DIRECTORY=/absolute/path/to/spre-secrets
+# Optional automated audit deletion. Empty/0 keeps audit history indefinitely; enabled values
+# must be 30-3650 days. Off-host audit retention and tamper-evident storage remain separate.
+SPRE_AUDIT_RETENTION_DAYS=0
 # Enable only for isolated compatibility tests until independent review and provider checks pass.
 SPRE_ENABLE_MANAGED_CREDENTIALS=false

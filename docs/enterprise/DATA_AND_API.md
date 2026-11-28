@@ -34,6 +34,8 @@ The API derives identity from opaque bearer sessions, with mandatory MFA in HTTP
 
 Managed operations require explicit `SPRE_ENABLE_MANAGED_CREDENTIALS=true` in HTTPS staging; default disabled. See [ADR-014](../decisions/ADR-014-managed-authenticator-boundary.md) for the unresolved logical remote authenticator UP/UV review and provider limits. Locally active keys do not prove provider registration completion.
 
+`SPRE_AUDIT_RETENTION_DAYS` is an explicit server setting (30–3650 days; default disabled). An hourly bounded cleanup removes expired local events when enabled; it is not an external tamper-evident audit sink or a legal-retention decision.
+
 Seven EF migrations replace EnsureCreated startup; legacy adoption is explicit and exact-schema checked. Protected key, MFA, pending operation, device and policy tables enforce relational boundaries. Audit timestamps use epoch milliseconds for SQLite ordering. Full recovery locks down access before reconciliation. See [installation/recovery](../../enterprise/deploy/README.md).
 
 ## Historical prototype contract (superseded)
