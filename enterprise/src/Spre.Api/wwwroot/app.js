@@ -364,7 +364,8 @@ function activityPage() {
     ...["When", "Action", "Actor", "Target"].map(label => text("th", label)))));
   table.append(element("tbody", {}, ...state.audit.map(item => element("tr", {},
     text("td", new Date(item.occurredAtUtc).toLocaleString()), text("td", item.action),
-    text("td", item.actorId === state.me.id ? "You" : state.employees.find(e => e.id === item.actorId)?.username || "Former member"),
+    text("td", item.actorId === state.me.id ? "You" : state.employees.find(e => e.id === item.actorId)?.username ||
+      (state.me.role === 0 ? "Organization administrator" : "Former member")),
     text("td", item.targetId === state.me.id ? "You" : state.employees.find(e => e.id === item.targetId)?.username || "Credential or record")))));
   const toolbar = element("div", { class: "toolbar" }, text("p", state.audit.length ? `Events ${state.auditOffset + 1}–${state.auditOffset + state.audit.length}` : "No events on this page."),
     element("div", { class: "actions" }, previous, next, state.me.role === 1 ? button("Export CSV", () => task(downloadAudit, "Audit export downloaded."), "btn small") : null));

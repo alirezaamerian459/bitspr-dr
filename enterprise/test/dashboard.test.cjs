@@ -159,3 +159,19 @@ test("administrator activity filters are sent to the server", async () => {
     assert.match(auditRequest, /actorId=synthetic-employee/);
   } finally { dom.window.close(); }
 });
+
+test("employee activity labels unknown administrators clearly", async () => {
+  const dom = setup();
+  try {
+    const { window } = dom;
+    window.testApp.state.me = { id: "synthetic-employee", username: "amer459", role: 0 };
+    window.testApp.state.employees = [];
+    window.testApp.state.audit = [{ occurredAtUtc: "2026-11-28T12:00:00Z", action: "employee.create",
+      actorId: "synthetic-admin", targetId: "synthetic-employee" }];
+    window.testApp.state.page = "activity";
+    window.testApp.render();
+    const cells = window.document.querySelectorAll("tbody tr td");
+    assert.equal(cells[2].textContent, "Organization administrator");
+    assert.equal(cells[3].textContent, "You");
+  } finally { dom.window.close(); }
+});
