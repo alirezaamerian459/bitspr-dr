@@ -69,6 +69,7 @@ umask 077
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
 backup="${env_file}.before-managed-${mode}-${timestamp}"
 cp --preserve=mode "$env_file" "$backup"
+chmod 600 "$env_file" "$backup"
 
 value=false
 [[ "$mode" = enable ]] && value=true
