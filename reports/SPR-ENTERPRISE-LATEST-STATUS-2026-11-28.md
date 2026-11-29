@@ -11,6 +11,24 @@ The SPR Enterprise codebase and private staging service are working for the impl
 
 The central company-passkey feature is still deliberately disabled. No production rollout should occur until live PSN/Microsoft compatibility testing and an independent security/protocol review are complete.
 
+## 2026-11-29 compatibility hardening
+
+The managed WebAuthn transport now preserves the browser's effective registration and assertion
+requirements when it calls the staging service. Resident-key and user-verification inputs are
+bound into the protected operation payload instead of being silently dropped; assertion flags now
+follow the requested user-verification requirement. Protected P-256 keys are stored in the
+platform-independent SEC1 ECPrivateKey form, with a compatibility importer for older PKCS#8
+records. This fixes the Windows CNG signing failure observed in the local managed checks without
+changing the server response boundary or exposing private key material.
+
+Verification after the change: managed credential checks passed 22 assertions, the API and backup
+tool built with zero warnings/errors, the browser managed-authenticator Jest suite passed 11 tests,
+the root resolver suite passed 14 tests, and the Chrome build completed successfully (existing
+upstream TypeScript unused-entry warnings remain). A local Windows recovery-check rerun is not
+accepted as evidence: it still failed during certificate-backed asset verification with a platform
+`CryptographicException`; the previously verified Linux staging recovery evidence remains the
+authoritative result. Live provider compatibility is unchanged and managed mode remains disabled.
+
 ## Implemented
 
 ### Existing passkey resolver
@@ -64,7 +82,7 @@ The central company-passkey feature is still deliberately disabled. No productio
 | Application | 57 assertions passed |
 | MFA | 31 assertions passed |
 | Devices | 15 assertions passed |
-| Managed credential service | 21 assertions passed |
+| Managed credential service | 22 assertions passed |
 | Lifecycle | 14 assertions passed |
 | Recovery | 9 assertions passed |
 | Backup | 9 assertions passed |

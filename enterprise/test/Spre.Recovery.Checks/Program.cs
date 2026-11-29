@@ -32,7 +32,7 @@ try
         foreach (var id in new[] { adminId, employeeId }) db.Members.Add(new MemberRow { Id = id, OrganizationId = orgId,
             Username = "synthetic-" + id.ToString("N"), PasswordHash = "synthetic-unused-hash", State = 1, Role = id == adminId ? 1 : 0 });
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256); publicKey = key.ExportSubjectPublicKeyInfo();
-        var privateBytes = key.ExportPkcs8PrivateKey();
+        var privateBytes = key.ExportECPrivateKey();
         string encrypted;
         try { encrypted = Convert.ToBase64String(provider.CreateProtector("SPR.Passkey.v1", orgId.ToString("N"), credentialId.ToString("N")).Protect(privateBytes)); }
         finally { CryptographicOperations.ZeroMemory(privateBytes); }
@@ -74,7 +74,12 @@ try
             var bytes = recoveredProvider.CreateProtector("SPR.Passkey.v1", orgId.ToString("N"), credentialId.ToString("N"))
                 .Unprotect(Convert.FromBase64String(row.ProtectedPrivateKey));
             using var privateKey = ECDsa.Create();
-            try { privateKey.ImportPkcs8PrivateKey(bytes, out _); } finally { CryptographicOperations.ZeroMemory(bytes); }
+            try
+            {
+                try { privateKey.ImportECPrivateKey(bytes, out _); }
+                catch (CryptographicException) { privateKey.ImportPkcs8PrivateKey(bytes, out _); }
+            }
+            finally { CryptographicOperations.ZeroMemory(bytes); }
             using var verifier = ECDsa.Create(); verifier.ImportSubjectPublicKeyInfo(publicKey, out _);
             var data = RandomNumberGenerator.GetBytes(32);
             Check(verifier.VerifyData(data, privateKey.SignData(data, HashAlgorithmName.SHA256), HashAlgorithmName.SHA256),

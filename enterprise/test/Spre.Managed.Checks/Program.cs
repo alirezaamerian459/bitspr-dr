@@ -50,7 +50,8 @@ var original = externalRp.RequestNewCredential(new RequestNewCredentialParams { 
     AuthenticatorSelection = new AuthenticatorSelection { UserVerification = UserVerificationRequirement.Required },
     AttestationPreference = AttestationConveyancePreference.None });
 var registrationClient = ClientData("webauthn.create", original.Challenge, rpOrigin);
-var registration = new ManagedRegistrationRequest(rpId, Encode(registrationClient), Encode(user.Id), user.Name, [-7]);
+var registration = new ManagedRegistrationRequest(rpId, Encode(registrationClient), Encode(user.Id), user.Name, [-7],
+    RequireResidentKey: true, RequireUserVerification: true);
 await Denied<UnauthorizedAccessException>(async () => { await protectedKeys.BeginRegistrationAsync(employeeId, token, registration); }, "unapproved RP rejected");
 await Denied<UnauthorizedAccessException>(async () => { await policy.ListRulesAsync(employeeId); }, "employee cannot list administrative RP rules");
 await policy.SetRuleAsync(adminId, rpId, rpOrigin, enabled: true);
@@ -70,12 +71,14 @@ var registered = await externalRp.MakeNewCredentialAsync(new MakeNewCredentialPa
         Response = new AuthenticatorAttestationRawResponse.AttestationResponse { AttestationObject = Decode(created.AttestationObject!),
             ClientDataJson = registrationClient, Transports = [] } } });
 Check(registered.PublicKey.Length > 0 && registered.IsBackupEligible && !registered.IsBackedUp, "independent RP verifier accepts synthetic registration");
+Check((Decode(created.AuthenticatorData)[32] & 0x04) == 0x04,
+    "managed registration preserves the relying party's user-verification requirement");
 await Denied<UnauthorizedAccessException>(async () => { await protectedKeys.CompleteAsync(employeeId, token, operation.Id,
     authenticator.Assert(operation.Approval, companyOrigin, employeeId, counter++)); }, "registration operation cannot replay");
 var originalAssertion = externalRp.GetAssertionOptions(new GetAssertionOptionsParams {
     AllowedCredentials = [new PublicKeyCredentialDescriptor(registered.Id)], UserVerification = UserVerificationRequirement.Required });
 var assertionClient = ClientData("webauthn.get", originalAssertion.Challenge, rpOrigin);
-var assertion = new ManagedAssertionRequest(created.Id, rpId, Encode(assertionClient), [created.CredentialId]);
+var assertion = new ManagedAssertionRequest(created.Id, rpId, Encode(assertionClient), [created.CredentialId], RequireUserVerification: true);
 var candidates = await protectedKeys.CandidatesAsync(employeeId, token, rpId, rpOrigin, [created.CredentialId]);
 Check(candidates.Count == 1 && candidates[0].Id == created.Id, "eligible candidate scoped to allowed descriptor");
 for (var index = 0; index < 101; index++)

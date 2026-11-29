@@ -23,6 +23,11 @@ Server-generated P-256 private keys are protected with ASP.NET Core Data Protect
 
 Full recovery bundles contain the database, certificate-protected key ring and protection certificate inside authenticated encryption. Restore forces a designated administrator through a new temporary password and MFA enrollment, suspends other accounts and revokes devices, sessions and pending operations before reconciliation. Seven-day credential deletion removes the live protected key only; backups and provider records require their own retention/offboarding process.
 
+The protected P-256 private-key payload uses the SEC1 `ECPrivateKey` encoding for reliable
+cross-platform import (including Windows CNG); the service still accepts legacy PKCS#8 records
+when the platform supports them. This is a serialization choice only: the curve, Data Protection
+purpose binding and response boundary are unchanged.
+
 Managed endpoints are disabled by default and can be enabled only with explicit HTTPS staging configuration. Compatibility testing, independent protocol/security review, dependency review, release licensing and operator recovery rehearsal remain acceptance gates. This decision supersedes the earlier planning-only restriction in ADR-012 for authorized development; it does not declare feasibility or production approval complete.
 
 Sources: [WebAuthn](https://www.w3.org/TR/webauthn-3/), [Fido2 implementation](https://github.com/passwordless-lib/fido2-net-lib), [Data Protection](https://learn.microsoft.com/en-us/aspnet/core/security/data-protection/configuration/overview?view=aspnetcore-10.0).

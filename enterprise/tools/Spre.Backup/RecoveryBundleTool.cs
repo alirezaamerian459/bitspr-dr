@@ -192,8 +192,12 @@ internal static class RecoveryBundleTool
             {
                 var protector = provider.CreateProtector("SPR.Passkey.v1", row.OrganizationId.ToString("N"), row.Id.ToString("N"));
                 var privateBytes = protector.Unprotect(Convert.FromBase64String(row.ProtectedPrivateKey));
-                using var key = ECDsa.Create();
-                try { key.ImportPkcs8PrivateKey(privateBytes, out _); }
+                using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+                try
+                {
+                    try { key.ImportECPrivateKey(privateBytes, out _); }
+                    catch (CryptographicException) { key.ImportPkcs8PrivateKey(privateBytes, out _); }
+                }
                 finally { CryptographicOperations.ZeroMemory(privateBytes); }
                 if (!key.ExportSubjectPublicKeyInfo().SequenceEqual(row.PublicKey)) throw new InvalidDataException("Recovery key does not match its public key.");
             }

@@ -13,8 +13,10 @@ using Spre.Persistence;
 namespace Spre.Application;
 
 public sealed record ManagedRegistrationRequest(string RelyingPartyId, string ClientDataJson, string UserHandle,
-    string UserName, int[] Algorithms, string[]? ExcludeCredentialIds = null);
-public sealed record ManagedAssertionRequest(Guid CredentialId, string RelyingPartyId, string ClientDataJson, string[]? AllowCredentialIds = null);
+    string UserName, int[] Algorithms, string[]? ExcludeCredentialIds = null,
+    bool RequireResidentKey = false, bool RequireUserVerification = true);
+public sealed record ManagedAssertionRequest(Guid CredentialId, string RelyingPartyId, string ClientDataJson,
+    string[]? AllowCredentialIds = null, bool RequireUserVerification = true);
 public sealed record ManagedCandidate(Guid Id, string RelyingPartyId, string UserName, string WebAuthnCredentialId);
 public sealed record ManagedCandidatePage(IReadOnlyList<ManagedCandidate> Candidates, int Offset, int Limit, bool HasMore);
 public sealed record ManagedOperationView(Guid Id, bool Registration, string RelyingPartyId, string Origin,
@@ -150,7 +152,7 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
                 NormalizeIds(request.AllowCredentialIds));
             var client = ParseClientData(request.ClientDataJson, "webauthn.get");
             if (client.Origin != operation.Origin || key.UserName != operation.AccountLabel) throw new UnauthorizedAccessException();
-            result = SignAssertion(key, operation.RelyingPartyId, client.Bytes);
+            result = SignAssertion(key, operation.RelyingPartyId, client.Bytes, request.RequireUserVerification);
         }
         operation.ProtectedPayload = "";
         database.Audit.Add(new AuditRow { Id = Guid.NewGuid(), OrganizationId = member.OrganizationId, ActorId = member.Id,
@@ -166,7 +168,10 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var id = Guid.NewGuid();
         var webId = RandomNumberGenerator.GetBytes(32);
-        var privateBytes = key.ExportPkcs8PrivateKey();
+        // Store the compact SEC1 ECPrivateKey form. On Windows, the CNG provider
+        // reliably round-trips this form while PKCS#8 import can fail with a
+        // misleading "file not found" error on otherwise valid P-256 keys.
+        var privateBytes = key.ExportECPrivateKey();
         string encrypted;
         try { encrypted = Convert.ToBase64String(KeyProtector(member.OrganizationId, id).Protect(privateBytes)); }
         finally { CryptographicOperations.ZeroMemory(privateBytes); }
@@ -187,7 +192,11 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
         cose.WriteInt32(-3); cose.WriteByteString(parameters.Q.Y!); cose.WriteEndMap();
         var length = new byte[2]; BinaryPrimitives.WriteUInt16BigEndian(length, (ushort)webId.Length);
         // A backup-eligible software credential. BS stays unset; no backup success is claimed.
-        var data = AuthenticatorData(request.RelyingPartyId, 0x4d).Concat(new byte[16]).Concat(length).Concat(webId).Concat(cose.Encode()).ToArray();
+        // Preserve the relying party's effective UV requirement instead of silently claiming
+        // user verification for requests that explicitly discourage it. The company approval
+        // ceremony still requires UV independently at the management origin.
+        var flags = (byte)(0x49 | (request.RequireUserVerification ? 0x04 : 0)); // UP + BE + AT (+ UV)
+        var data = AuthenticatorData(request.RelyingPartyId, flags).Concat(new byte[16]).Concat(length).Concat(webId).Concat(cose.Encode()).ToArray();
         var attestation = new CborWriter();
         attestation.WriteStartMap(3); attestation.WriteTextString("fmt"); attestation.WriteTextString("none");
         attestation.WriteTextString("attStmt"); attestation.WriteStartMap(0); attestation.WriteEndMap();
@@ -195,13 +204,15 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
         return new ManagedCredentialResult(id, Encode(webId), Encode(data), Encode(attestation.Encode()), Encode(publicKey));
     }
 
-    private ManagedCredentialResult SignAssertion(ProtectedPasskeyRow row, string rpId, byte[] clientData)
+    private ManagedCredentialResult SignAssertion(ProtectedPasskeyRow row, string rpId, byte[] clientData,
+        bool requireUserVerification)
     {
         var bytes = KeyProtector(row.OrganizationId, row.Id).Unprotect(Convert.FromBase64String(row.ProtectedPrivateKey));
-        using var key = ECDsa.Create();
-        try { key.ImportPkcs8PrivateKey(bytes, out _); }
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        try { ImportStoredPrivateKey(key, bytes); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
-        var data = AuthenticatorData(rpId, 0x0d);
+        var flags = (byte)(0x09 | (requireUserVerification ? 0x04 : 0)); // UP + BE (+ UV)
+        var data = AuthenticatorData(rpId, flags);
         var signature = key.SignData(data.Concat(SHA256.HashData(clientData)).ToArray(), HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
         return new ManagedCredentialResult(row.Id, row.WebAuthnCredentialId, Encode(data), Signature: Encode(signature), UserHandle: Encode(row.UserHandle));
     }
@@ -319,6 +330,13 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
         var data = new byte[37]; SHA256.HashData(Encoding.UTF8.GetBytes(rpId)).CopyTo(data, 0); data[32] = flags;
         // Zero counter advertises that this backup-eligible software authenticator does not maintain a sign counter.
         return data;
+    }
+    private static void ImportStoredPrivateKey(ECDsa key, byte[] bytes)
+    {
+        try { key.ImportECPrivateKey(bytes, out _); return; }
+        catch (CryptographicException) { /* Older records used PKCS#8. */ }
+        try { key.ImportPkcs8PrivateKey(bytes, out _); }
+        catch (CryptographicException error) { throw new CryptographicException("Stored managed credential key is invalid.", error); }
     }
     private IDataProtector KeyProtector(Guid orgId, Guid id) => protection.CreateProtector("SPR.Passkey.v1", orgId.ToString("N"), id.ToString("N"));
     private IDataProtector OperationProtector(Guid id) => protection.CreateProtector("SPR.ManagedOperation.v1", id.ToString("N"));

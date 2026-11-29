@@ -263,7 +263,8 @@ async Task VerifyManagedFlow()
     var clientData = JsonSerializer.SerializeToUtf8Bytes(new { type = "webauthn.create", challenge = WebEncoders.Base64UrlEncode(original.Challenge),
         origin = "https://accounts.example.test", crossOrigin = false });
     var operation = As<ManagedOperationView>(await Post("/api/v1/managed/registration/options", new {
-        relyingPartyId = "accounts.example.test", clientDataJson = WebEncoders.Base64UrlEncode(clientData), userHandle = WebEncoders.Base64UrlEncode(user.Id), userName = user.Name, algorithms = new[] { -7 } }));
+        relyingPartyId = "accounts.example.test", clientDataJson = WebEncoders.Base64UrlEncode(clientData), userHandle = WebEncoders.Base64UrlEncode(user.Id), userName = user.Name, algorithms = new[] { -7 },
+        requireResidentKey = true, requireUserVerification = true }));
     var createdJson = await Post($"/api/v1/managed/operations/{operation.Id}/complete", new { proof = physical.Assert(operation.Approval, companyOrigin, memberId, counter: 2) });
     var created = As<ManagedCredentialResult>(createdJson);
     Check(!createdJson.TryGetProperty("privateKey", out _), "central HTTP response has no private key");
@@ -273,9 +274,11 @@ async Task VerifyManagedFlow()
             Type = PublicKeyCredentialType.PublicKey, ClientExtensionResults = new AuthenticationExtensionsClientOutputs(),
             Response = new AuthenticatorAttestationRawResponse.AttestationResponse { AttestationObject = WebEncoders.Base64UrlDecode(created.AttestationObject!), ClientDataJson = clientData, Transports = [] } } });
     Check(registration.PublicKey.Length > 0, "central HTTP registration accepted by synthetic RP verifier");
+    Check((WebEncoders.Base64UrlDecode(created.AuthenticatorData)[32] & 0x04) == 0x04,
+        "central HTTP registration preserves user-verification requirement");
     var assertionOptions = external.GetAssertionOptions(new GetAssertionOptionsParams { AllowedCredentials = [new PublicKeyCredentialDescriptor(registration.Id)], UserVerification = UserVerificationRequirement.Required });
     var assertionData = JsonSerializer.SerializeToUtf8Bytes(new { type = "webauthn.get", challenge = WebEncoders.Base64UrlEncode(assertionOptions.Challenge), origin = "https://accounts.example.test", crossOrigin = false });
-    var assertionRequest = new { credentialId = created.Id, relyingPartyId = "accounts.example.test", clientDataJson = WebEncoders.Base64UrlEncode(assertionData), allowCredentialIds = new[] { created.CredentialId } };
+    var assertionRequest = new { credentialId = created.Id, relyingPartyId = "accounts.example.test", clientDataJson = WebEncoders.Base64UrlEncode(assertionData), allowCredentialIds = new[] { created.CredentialId }, requireUserVerification = true };
     var assertionOperation = As<ManagedOperationView>(await Post("/api/v1/managed/assertion/options", assertionRequest));
     var signed = As<ManagedCredentialResult>(await Post($"/api/v1/managed/operations/{assertionOperation.Id}/complete", new { proof = physical.Assert(assertionOperation.Approval, companyOrigin, memberId, counter: 3) }));
     var verified = await external.MakeAssertionAsync(new MakeAssertionParams { OriginalOptions = assertionOptions, StoredPublicKey = registration.PublicKey,
@@ -321,8 +324,13 @@ async Task VerifyContainerRecovery(Guid administratorId)
         var row = await db.ProtectedPasskeys.SingleAsync();
         var keyBytes = provider.CreateProtector("SPR.Passkey.v1", row.OrganizationId.ToString("N"), row.Id.ToString("N"))
             .Unprotect(Convert.FromBase64String(row.ProtectedPrivateKey));
-        using var signer = ECDsa.Create();
-        try { signer.ImportPkcs8PrivateKey(keyBytes, out _); } finally { CryptographicOperations.ZeroMemory(keyBytes); }
+        using var signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        try
+        {
+            try { signer.ImportECPrivateKey(keyBytes, out _); }
+            catch (CryptographicException) { signer.ImportPkcs8PrivateKey(keyBytes, out _); }
+        }
+        finally { CryptographicOperations.ZeroMemory(keyBytes); }
         using var verifier = ECDsa.Create(); verifier.ImportSubjectPublicKeyInfo(row.PublicKey, out _);
         var challenge = RandomNumberGenerator.GetBytes(32);
         Check(verifier.VerifyData(challenge, signer.SignData(challenge, HashAlgorithmName.SHA256), HashAlgorithmName.SHA256),
