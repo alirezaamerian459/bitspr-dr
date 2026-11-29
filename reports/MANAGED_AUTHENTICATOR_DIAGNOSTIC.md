@@ -3,8 +3,9 @@
 **Report date:** 2026-11-29  
 **Repository:** `C:\Users\DrGame\Desktop\passkey`  
 **Root baseline:** `84cc2e8`  
-**Current root:** pending local commit  
-**Pinned Bitwarden client:** `c16b343`  
+**Current root:** `6d9db08`  
+**Pinned Bitwarden client base:** `c16b343`  
+**Local client repair commit:** `5f8ef6f`  
 **Environment:** private Ubuntu staging, Compose project `spre-stage4`
 
 ## Executive result
