@@ -73,7 +73,7 @@ var registered = await externalRp.MakeNewCredentialAsync(new MakeNewCredentialPa
         Type = PublicKeyCredentialType.PublicKey, ClientExtensionResults = new AuthenticationExtensionsClientOutputs(),
         Response = new AuthenticatorAttestationRawResponse.AttestationResponse { AttestationObject = Decode(created.AttestationObject!),
             ClientDataJson = registrationClient, Transports = [] } } });
-Check(registered.PublicKey.Length > 0 && registered.IsBackupEligible && !registered.IsBackedUp, "independent RP verifier accepts synthetic registration");
+Check(registered.PublicKey.Length > 0 && !registered.IsBackupEligible && !registered.IsBackedUp, "independent RP verifier accepts non-backup-eligible registration");
 Check((Decode(created.AuthenticatorData)[32] & 0x04) == 0x04,
     "managed registration preserves the relying party's user-verification requirement");
 Check((await management.ListCredentialsAsync(adminId)).Single(c => c.Id == created.Id).State == CredentialState.Pending,

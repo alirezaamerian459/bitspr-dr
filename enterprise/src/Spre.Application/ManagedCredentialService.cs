@@ -201,11 +201,12 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
         cose.WriteInt32(-2); cose.WriteByteString(parameters.Q.X!);
         cose.WriteInt32(-3); cose.WriteByteString(parameters.Q.Y!); cose.WriteEndMap();
         var length = new byte[2]; BinaryPrimitives.WriteUInt16BigEndian(length, (ushort)webId.Length);
-        // A backup-eligible software credential. BS stays unset; no backup success is claimed.
+        // This managed software credential does not claim backup eligibility. It is held by the
+        // company service and is not a platform-synced authenticator.
         // Preserve the relying party's effective UV requirement instead of silently claiming
         // user verification for requests that explicitly discourage it. The company approval
         // ceremony still requires UV independently at the management origin.
-        var flags = (byte)(0x49 | (request.RequireUserVerification ? 0x04 : 0)); // UP + BE + AT (+ UV)
+        var flags = (byte)(0x41 | (request.RequireUserVerification ? 0x04 : 0)); // UP + AT (+ UV)
         var data = AuthenticatorData(request.RelyingPartyId, flags).Concat(new byte[16]).Concat(length).Concat(webId).Concat(cose.Encode()).ToArray();
         var attestation = new CborWriter();
         attestation.WriteStartMap(3); attestation.WriteTextString("fmt"); attestation.WriteTextString("none");
@@ -221,7 +222,7 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         try { ImportStoredPrivateKey(key, bytes); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
-        var flags = (byte)(0x09 | (requireUserVerification ? 0x04 : 0)); // UP + BE (+ UV)
+        var flags = (byte)(0x01 | (requireUserVerification ? 0x04 : 0)); // UP (+ UV)
         var data = AuthenticatorData(rpId, flags);
         var signature = key.SignData(data.Concat(SHA256.HashData(clientData)).ToArray(), HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
         return new ManagedCredentialResult(row.Id, row.WebAuthnCredentialId, Encode(data), Signature: Encode(signature), UserHandle: Encode(row.UserHandle));
@@ -360,7 +361,7 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
     private static byte[] AuthenticatorData(string rpId, byte flags)
     {
         var data = new byte[37]; SHA256.HashData(Encoding.UTF8.GetBytes(rpId)).CopyTo(data, 0); data[32] = flags;
-        // Zero counter advertises that this backup-eligible software authenticator does not maintain a sign counter.
+        // Zero counter is used because this software authenticator does not maintain a sign counter.
         return data;
     }
     private static void ImportStoredPrivateKey(ECDsa key, byte[] bytes)
