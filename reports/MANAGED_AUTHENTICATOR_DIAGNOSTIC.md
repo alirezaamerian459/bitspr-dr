@@ -114,3 +114,11 @@ The exact subreason for the old empty page (no active company record, assignment
 6. Retry sign-in and record the redacted diagnostic code and provider result. Repeat the same supervised matrix for PSN.
 7. Keep production rollout blocked until provider compatibility and independent security/protocol review pass.
 
+## Follow-up: Microsoft registration handoff (2026-11-29)
+
+The CEO activity and a read-only staging database count show 13 new credential records in `Pending` and three older records in `Quarantined`. The new records appeared in the CEO Passkeys view after refresh. Microsoft still had not retained a passkey for the observed attempt. `Pending` is an internal access state; it is not sent in the WebAuthn registration result and cannot itself make Microsoft reject registration.
+
+The staging trace shows successful internal operation completion followed by an extension cancellation request. The cancellation path in the managed authenticator runs when the portal reply fails or its returned data is rejected. This narrows the observed failure to the portal-to-extension handoff, but the exact branch is not yet established. It does not prove provider acceptance or rejection.
+
+The browser client now emits only three fixed, non-identifying handoff markers: `portal_reply_received`, `portal_result_validated`, and `registration_result_prepared`. These contain no credential material or account data. Focused Jest tests passed (12/12), targeted ESLint passed, and the Chrome MV3 build completed with 87 existing unused-entry warnings. The rebuilt extension has not yet been reloaded for a controlled live attempt; no new provider outcome is claimed. Keep the records Pending until provider registration is independently confirmed.
+
