@@ -303,8 +303,8 @@ public sealed class OrganizationManagementService(
         var actor = await RequireAdministratorAsync(actorId);
         var credential = await database.Credentials.SingleOrDefaultAsync(c => c.Id == credentialId &&
             c.OrganizationId == actor.OrganizationId) ?? throw new KeyNotFoundException();
-        if (credential.State is (int)CredentialState.Pending or (int)CredentialState.Deleted or
-            (int)CredentialState.PendingDeletion) throw new InvalidOperationException("Invalid transition.");
+        if (credential.State is (int)CredentialState.Deleted or (int)CredentialState.PendingDeletion)
+            throw new InvalidOperationException("Invalid transition.");
         credential.State = (int)state;
         AddAudit(actor, credentialId, $"credential.{state.ToString().ToLowerInvariant()}");
         await database.SaveChangesAsync();

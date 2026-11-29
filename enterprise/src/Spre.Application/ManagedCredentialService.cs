@@ -18,11 +18,18 @@ public sealed record ManagedRegistrationRequest(string RelyingPartyId, string Cl
 public sealed record ManagedAssertionRequest(Guid CredentialId, string RelyingPartyId, string ClientDataJson,
     string[]? AllowCredentialIds = null, bool RequireUserVerification = true);
 public sealed record ManagedCandidate(Guid Id, string RelyingPartyId, string UserName, string WebAuthnCredentialId);
-public sealed record ManagedCandidatePage(IReadOnlyList<ManagedCandidate> Candidates, int Offset, int Limit, bool HasMore);
+public sealed record ManagedCandidatePage(IReadOnlyList<ManagedCandidate> Candidates, int Offset, int Limit, bool HasMore,
+    string? DiagnosticCode = null);
 public sealed record ManagedOperationView(Guid Id, bool Registration, string RelyingPartyId, string Origin,
     string AccountLabel, DateTimeOffset ExpiresAtUtc, DeviceOptions Approval);
 public sealed record ManagedCredentialResult(Guid Id, string CredentialId, string AuthenticatorData,
     string? AttestationObject = null, string? PublicKey = null, string? Signature = null, string? UserHandle = null);
+
+/// <summary>Safe, non-sensitive authorization classification for managed requests.</summary>
+public sealed class ManagedAccessException(string code) : UnauthorizedAccessException
+{
+    public string Code { get; } = code;
+}
 
 /// <summary>
 /// Development central authenticator component. No raw-hash signing primitive is exposed.
@@ -40,7 +47,7 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
         await RequireRuleAsync(member.OrganizationId, rpId, origin);
         var allowed = NormalizeIds(allowCredentialIds);
         if (accountHint?.Length > 320 || accountHint?.Any(char.IsControl) == true) throw new ArgumentException("Invalid selection hint.");
-        var query = await CandidateQueryAsync(member, rpId, allowed, accountHint);
+        var query = CandidateQuery(member, rpId, allowed, accountHint);
         // Keep the legacy response bounded for older clients. New clients should use the
         // paged endpoint below instead of receiving an ambiguous truncated inventory.
         var results = await query.OrderBy(c => c.Id).Take(101).ToArrayAsync();
@@ -57,13 +64,16 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
         await RequireRuleAsync(member.OrganizationId, rpId, origin);
         var allowed = NormalizeIds(allowCredentialIds);
         if (accountHint?.Length > 320 || accountHint?.Any(char.IsControl) == true) throw new ArgumentException("Invalid selection hint.");
-        var query = await CandidateQueryAsync(member, rpId, allowed, accountHint);
+        var query = CandidateQuery(member, rpId, allowed, accountHint);
         var rows = await query.OrderBy(c => c.Id).Skip(offset).Take(limit + 1).ToArrayAsync();
         var hasMore = rows.Length > limit;
         var page = rows.Take(limit)
             .Select(c => new ManagedCandidate(c.Id, rpId, c.UserName, c.WebAuthnCredentialId))
             .ToArray();
-        return new ManagedCandidatePage(page, offset, limit, hasMore);
+        var diagnosticCode = offset == 0 && page.Length == 0
+            ? await CandidateDiagnosticCodeAsync(member, rpId, allowed, accountHint)
+            : null;
+        return new ManagedCandidatePage(page, offset, limit, hasMore, diagnosticCode);
     }
 
     public async Task<ManagedOperationView> BeginRegistrationAsync(Guid actorId, string token, ManagedRegistrationRequest request)
@@ -178,7 +188,7 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
         var publicKey = key.ExportSubjectPublicKeyInfo();
         var handle = Decode(request.UserHandle, 64);
         database.Credentials.Add(new CredentialRow { Id = id, OrganizationId = member.OrganizationId, CreatorId = member.Id,
-            RelyingPartyId = request.RelyingPartyId, AccountLabel = request.UserName, State = (int)CredentialState.Active });
+            RelyingPartyId = request.RelyingPartyId, AccountLabel = request.UserName, State = (int)CredentialState.Pending });
         database.ProtectedPasskeys.Add(new ProtectedPasskeyRow { Id = id, OrganizationId = member.OrganizationId,
             WebAuthnCredentialId = Encode(webId), ProtectedPrivateKey = encrypted, PublicKey = publicKey,
             UserHandle = handle, UserName = request.UserName });
@@ -238,10 +248,11 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
     {
         var sessionId = await sessions.RequireCurrentSessionIdAsync(memberId, token);
         var session = await database.Sessions.AsNoTracking().SingleAsync(s => s.Id == sessionId);
-        if (!session.MfaVerified || session.DeviceId is null) throw new UnauthorizedAccessException();
+        if (!session.MfaVerified || session.DeviceId is null) throw new ManagedAccessException("device_not_approved");
         var member = await database.Members.AsNoTracking().SingleAsync(m => m.Id == memberId);
         var device = await database.Devices.SingleOrDefaultAsync(d => d.Id == session.DeviceId && d.MemberId == memberId &&
-            d.OrganizationId == member.OrganizationId && d.State == 1 && !d.BackupEligible) ?? throw new UnauthorizedAccessException();
+            d.OrganizationId == member.OrganizationId && d.State == 1 && !d.BackupEligible)
+            ?? throw new ManagedAccessException("device_not_approved");
         return (member, sessionId, device);
     }
     private async Task<ManagedOperationRow> RequireOperationAsync(MemberRow member, Guid sessionId, DeviceRow device, Guid id)
@@ -249,12 +260,13 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
         var now = clock.GetUtcNow().ToUnixTimeSeconds();
         return await database.ManagedOperations.SingleOrDefaultAsync(o => o.Id == id && o.OrganizationId == member.OrganizationId &&
             o.MemberId == member.Id && o.SessionId == sessionId && o.DeviceId == device.Id && !o.Used && o.ExpiresAtUnixSeconds > now)
-            ?? throw new UnauthorizedAccessException();
+            ?? throw new ManagedAccessException("operation_expired");
     }
     private async Task RequirePermissionAsync(MemberRow member, bool registration)
     {
         var rule = await database.MemberPermissions.AsNoTracking().SingleOrDefaultAsync(p => p.MemberId == member.Id && p.OrganizationId == member.OrganizationId);
-        if (rule is not null && !(registration ? rule.CanRegister : rule.CanUse)) throw new UnauthorizedAccessException();
+        if (rule is not null && !(registration ? rule.CanRegister : rule.CanUse))
+            throw new ManagedAccessException("employee_permission_denied");
     }
     private async Task RequireRuleAsync(Guid orgId, string rpId, string origin)
     {
@@ -262,17 +274,19 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
             !rpId.Contains('.') || rpId != rpId.ToLowerInvariant()) throw new ArgumentException("Invalid RP ID.");
         var normalized = CanonicalOrigin(origin);
         var host = new Uri(normalized).IdnHost;
-        if (host != rpId && !host.EndsWith("." + rpId, StringComparison.Ordinal)) throw new UnauthorizedAccessException();
+        if (host != rpId && !host.EndsWith("." + rpId, StringComparison.Ordinal))
+            throw new ManagedAccessException("website_policy_denied");
         if (!await database.RelyingPartyRules.AnyAsync(p => p.OrganizationId == orgId && p.RelyingPartyId == rpId && p.Origin == normalized))
-            throw new UnauthorizedAccessException();
+            throw new ManagedAccessException("website_policy_denied");
     }
     private async Task<ProtectedPasskeyRow> RequireCredentialAsync(Guid memberId, Guid orgId, Guid id, string rpId, string[] allowed)
     {
-        if (!await management.CanUseCredentialAsync(memberId, id)) throw new UnauthorizedAccessException();
+        if (!await management.CanUseCredentialAsync(memberId, id))
+            throw new ManagedAccessException("credential_not_authorized");
         return await (from key in database.ProtectedPasskeys.AsNoTracking() join credential in database.Credentials.AsNoTracking() on key.Id equals credential.Id
             where key.Id == id && key.OrganizationId == orgId && credential.RelyingPartyId == rpId &&
                 (allowed.Length == 0 || allowed.Contains(key.WebAuthnCredentialId)) select key).SingleOrDefaultAsync()
-            ?? throw new UnauthorizedAccessException();
+            ?? throw new ManagedAccessException("credential_not_authorized");
     }
     private static (byte[] Bytes, string Origin) ParseClientData(string json, string expectedType)
     {
@@ -308,22 +322,40 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
     }
     private static string Encode(byte[] value) => WebEncoders.Base64UrlEncode(value);
 
-    private async Task<IQueryable<ProtectedPasskeyRow>> CandidateQueryAsync(MemberRow member, string rpId,
-        string[] allowed, string? accountHint)
+    private IQueryable<ProtectedPasskeyRow> CandidateBaseQuery(MemberRow member, string rpId, string[] allowed)
     {
         var admin = member.Role == (int)MemberRole.Administrator;
-        var query = database.ProtectedPasskeys.AsNoTracking().Where(key =>
+        return database.ProtectedPasskeys.AsNoTracking().Where(key =>
             key.OrganizationId == member.OrganizationId &&
             database.Credentials.Any(credential => credential.Id == key.Id && credential.RelyingPartyId == rpId &&
                 credential.State == (int)CredentialState.Active) &&
             (allowed.Length == 0 || allowed.Contains(key.WebAuthnCredentialId)) &&
             (admin || database.Assignments.Any(a => a.OrganizationId == member.OrganizationId &&
                 a.CredentialId == key.Id && a.MemberId == member.Id)));
-        // Resolve against the complete authorized query before paging. This preserves exact
-        // account disambiguation even when matching rows are beyond the first page.
-        if (!string.IsNullOrEmpty(accountHint) && await query.AnyAsync(c => c.UserName == accountHint))
-            query = query.Where(c => c.UserName == accountHint);
+    }
+
+    private IQueryable<ProtectedPasskeyRow> CandidateQuery(MemberRow member, string rpId,
+        string[] allowed, string? accountHint)
+    {
+        var query = CandidateBaseQuery(member, rpId, allowed);
+        // An account hint is a strict selector. Never fall back to another account when
+        // the provider's hint does not match an authorized company credential.
+        if (!string.IsNullOrEmpty(accountHint)) query = query.Where(c => c.UserName == accountHint);
         return query;
+    }
+
+    private async Task<string> CandidateDiagnosticCodeAsync(MemberRow member, string rpId, string[] allowed,
+        string? accountHint)
+    {
+        var unrestricted = CandidateBaseQuery(member, rpId, []);
+        var hasAny = await unrestricted.AnyAsync();
+        if (!hasAny) return "no_eligible_company_credential";
+        if (!string.IsNullOrEmpty(accountHint) && !await unrestricted.AnyAsync(c => c.UserName == accountHint))
+            return "account_hint_no_match";
+        if (allowed.Length > 0 && !await CandidateBaseQuery(member, rpId, allowed).AnyAsync() &&
+            hasAny)
+            return "allow_list_no_match";
+        return "no_eligible_company_credential";
     }
     private static byte[] AuthenticatorData(string rpId, byte flags)
     {

@@ -108,6 +108,7 @@ internal static class ManagedEndpoints
     private static async Task<IResult> Run(Func<Task<IResult>> work)
     {
         try { return await work(); }
+        catch (ManagedAccessException error) { return Results.Json(new { error = error.Code }, statusCode: StatusCodes.Status403Forbidden); }
         catch (UnauthorizedAccessException) { return Results.StatusCode(403); }
         catch (KeyNotFoundException) { return Results.NotFound(); }
         catch (JsonException) { return Results.BadRequest(new { error = "invalid_input" }); }

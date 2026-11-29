@@ -276,6 +276,13 @@ async Task VerifyManagedFlow()
     Check(registration.PublicKey.Length > 0, "central HTTP registration accepted by synthetic RP verifier");
     Check((WebEncoders.Base64UrlDecode(created.AuthenticatorData)[32] & 0x04) == 0x04,
         "central HTTP registration preserves user-verification requirement");
+    var pendingCredentials = await client.GetFromJsonAsync<JsonElement>("/api/v1/credentials");
+    Check(pendingCredentials.EnumerateArray().Any(item => item.GetProperty("id").GetGuid() == created.Id &&
+        item.GetProperty("state").GetInt32() == (int)CredentialState.Pending),
+        "HTTP registration remains pending until provider acceptance is confirmed");
+    using (var activated = await client.PatchAsJsonAsync($"/api/v1/credentials/{created.Id}/state",
+        new { state = "Active", currentPassword = password }))
+        Check(activated.IsSuccessStatusCode, "HTTP administrator can activate a provider-verified credential");
     var assertionOptions = external.GetAssertionOptions(new GetAssertionOptionsParams { AllowedCredentials = [new PublicKeyCredentialDescriptor(registration.Id)], UserVerification = UserVerificationRequirement.Required });
     var assertionData = JsonSerializer.SerializeToUtf8Bytes(new { type = "webauthn.get", challenge = WebEncoders.Base64UrlEncode(assertionOptions.Challenge), origin = "https://accounts.example.test", crossOrigin = false });
     var assertionRequest = new { credentialId = created.Id, relyingPartyId = "accounts.example.test", clientDataJson = WebEncoders.Base64UrlEncode(assertionData), allowCredentialIds = new[] { created.CredentialId }, requireUserVerification = true };

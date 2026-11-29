@@ -74,6 +74,11 @@ async function api(path, method = "GET", body, signal) {
     messages.device_unavailable = "Authenticator enrollment requires the configured HTTPS server.";
     messages.invalid_device_proof = "Authenticator verification failed. Start again.";
     messages.managed_disabled = "Central credential testing is disabled on this server.";
+    messages.device_not_approved = "This browser authenticator is not approved for company operations.";
+    messages.employee_permission_denied = "Your employee account is not permitted to perform this operation.";
+    messages.website_policy_denied = "This exact website origin is not authorized by company policy.";
+    messages.credential_not_authorized = "This company passkey is no longer assigned or enabled.";
+    messages.operation_expired = "The company approval expired. Start the passkey operation again.";
     messages.invalid_verification = "Verification failed. Use your current password and a fresh code, or wait five minutes after repeated failures.";
     throw new Error(messages[detail.error] || (response.status === 403 ? "You do not have permission." :
       response.status === 401 && path.startsWith("/mfa/") ? "Verification failed. Wait for a new code or restart sign-in." :
@@ -320,10 +325,13 @@ function credentialsPage() {
   next.disabled = state.credentials.length < 50 || state.credentialOffset >= 1000000;
   const list = state.credentials.map(credential => element("section", { class: "card slim credential" },
     element("div", {}, text("strong", credential.accountLabel), text("small", credential.relyingPartyId),
-      text("small", credential.hasProtectedKey ? "Protected central key · website registration unverified" : "Metadata only"),
+      text("small", credential.hasProtectedKey ?
+        (credential.state === 0 ? "Protected central key · provider registration pending verification" :
+          "Protected central key · website registration unverified") : "Metadata only"),
       element("div", { class: "status-line" }, pill(["Pending", "Active", "Disabled", "Quarantined", "Pending deletion", "Deleted"][credential.state]))),
     state.me.role === 1 ? element("div", { class: "actions" },
       button("Assignments", () => assignmentModal(credential), "btn small"),
+      credential.state === 0 ? button("Mark provider verified", () => changeCredentialState(credential, "Active", true), "btn small") : null,
       credential.state === 1 && credential.assignedMemberIds.length ?
         button("Transfer", () => transferModal(credential), "btn small") : null,
       credential.state === 1 ? button("Disable", () => changeCredentialState(credential, "Disabled"), "btn small danger") : null,
@@ -598,8 +606,11 @@ function resetPassword(employee) {
   element("button", { type: "submit", class: "btn primary" }, "Reset password"));
   const dialog = modal("Reset employee password", `Reset ${employee.username}'s password and end active sessions.`, form, []);
 }
-function changeCredentialState(credential, newState) {
-  confirmAction(`${newState} passkey record`, `${credential.accountLabel}: this changes managed access only; external website sessions remain active.`,
+function changeCredentialState(credential, newState, providerVerified = false) {
+  const description = providerVerified ?
+    `${credential.accountLabel}: confirm that the provider retained this passkey in its account settings before enabling company sign-in. This changes managed access only; it does not modify the provider account.` :
+    `${credential.accountLabel}: this changes managed access only; external website sessions remain active.`;
+  confirmAction(`${newState} passkey record`, description,
     async currentPassword => { await api(`/credentials/${credential.id}/state`, "PATCH", { state: newState, currentPassword }); await refresh(); },
     "Credential state updated.");
 }

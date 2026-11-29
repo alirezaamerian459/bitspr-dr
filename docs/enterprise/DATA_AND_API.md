@@ -27,12 +27,12 @@ The API derives identity from opaque bearer sessions, with mandatory MFA in HTTP
 | `/managed/status` | Authenticated feature status, explicit provider compatibility unverified. |
 | `/managed/permissions`, `/managed/permissions/{id}`, `/managed/rules` | Admin policy lists/edits, password for edits; explicit register/use denials, exact RP/HTTPS origin pairs and company-ownership acknowledgement. |
 | `/managed/candidates` | POST RP/origin, optional allowed descriptors and advisory exact `accountHint`; requires active device-bound session and effective permissions/assignments. Exact lookup precedes100-result bound; oversize fails rather than truncating uniqueness. |
-| `/managed/candidates/page` | POST the same authorization inputs plus `offset` (0–10,000) and `limit` (1–100). Returns a bounded page and `hasMore`; the extension aggregates pages up to 1,000 candidates and fails closed above that cap. Exact account hints are applied before paging. |
+| `/managed/candidates/page` | POST the same authorization inputs plus `offset` (0–10,000) and `limit` (1–100). Returns a bounded page, `hasMore`, and (only for an empty first page) an allow-listed redacted diagnostic code; the extension aggregates pages up to 1,000 candidates and fails closed above that cap. Exact account hints are strict selectors and are applied before paging. |
 | `/managed/registration/options`, `/managed/assertion/options` | POST complete validated client data and constrained fields; prepares protected two-minute operation without signing. |
 | `/managed/operations/{id}` | GET own bound details/approval challenge; DELETE cancels pending operation. |
 | `/managed/operations/{id}/complete` | POST fresh company authenticator proof. Transactional authorization/one-use recheck, then public credential response. No raw-hash signing/private-key endpoint. |
 
-Managed operations require explicit `SPRE_ENABLE_MANAGED_CREDENTIALS=true` in HTTPS staging; default disabled. See [ADR-014](../decisions/ADR-014-managed-authenticator-boundary.md) for the unresolved logical remote authenticator UP/UV review and provider limits. Locally active keys do not prove provider registration completion.
+Managed operations require explicit `SPRE_ENABLE_MANAGED_CREDENTIALS=true` in HTTPS staging; default disabled. Newly created managed credential records are `Pending` until an administrator independently confirms provider-side registration and activates them. See [ADR-014](../decisions/ADR-014-managed-authenticator-boundary.md) for the unresolved logical remote authenticator UP/UV review and provider limits. Locally generated keys do not prove provider registration completion.
 
 `SPRE_AUDIT_RETENTION_DAYS` is an explicit server setting (30–3650 days; default disabled). An hourly bounded cleanup removes expired local events when enabled; it is not an external tamper-evident audit sink or a legal-retention decision.
 
