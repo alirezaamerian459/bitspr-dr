@@ -27,7 +27,10 @@ the root resolver suite passed 14 tests, and the Chrome build completed successf
 upstream TypeScript unused-entry warnings remain). A local Windows recovery-check rerun is not
 accepted as evidence: it still failed during certificate-backed asset verification with a platform
 `CryptographicException`; the previously verified Linux staging recovery evidence remains the
-authoritative result. Live provider compatibility is unchanged and managed mode remains disabled.
+authoritative result. The updated API/backup sources were rebuilt into the private Ubuntu
+`spre-stage4` image and the container was recreated successfully; the post-deploy health probe
+reported `healthy`, the restart policy remained `unless-stopped`, and managed mode remained
+`false`. Live provider compatibility is unchanged and managed mode remains disabled.
 
 ## Implemented
 
