@@ -12,6 +12,7 @@ using Fido2NetLib;
 using Fido2NetLib.Objects;
 using Microsoft.AspNetCore.WebUtilities;
 using Spre.Application;
+using Spre.Domain;
 using Spre.Persistence;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;

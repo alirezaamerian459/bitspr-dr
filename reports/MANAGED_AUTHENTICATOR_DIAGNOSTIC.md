@@ -83,13 +83,15 @@ The exact subreason for the old empty page (no active company record, assignment
 - Managed browser authenticator, managed policy, and FIDO2 background Jest suites: **69 tests passed**.
 - Chrome MV3 extension build: **completed successfully**. The build retained the upstream unused-entry warnings; no new compile error was reported.
 - Synthetic managed credential checks on Ubuntu using the .NET 10 SDK container: **25 assertions passed**.
+- HTTPS staging HTTP smoke suite on Ubuntu after rebuilding the API: **29 assertions passed**, including pending registration state and administrator activation.
+- HTTP test project and API builds with .NET 10 SDK: **0 warnings, 0 errors**.
 - Remote staging Docker image build: **completed successfully**.
 - Remote `spre-stage4` recreate: **completed successfully**; health status: **healthy**.
 
 ### Not run or not conclusive
 
 - The Windows host has only .NET SDK 8.0.424 while this repository targets `net10.0`; a local `dotnet build` therefore stopped with `NETSDK1045`. The same source compiled and ran through the Ubuntu .NET 10 SDK container.
-- The full HTTP smoke suite was not rerun in this repair because its local runner also targets `net10.0`. Existing HTTP/HTTPS and backup results remain historical evidence, not a substitute for the focused repair checks.
+- The full HTTP smoke suite was rerun during follow-up verification. The first attempt used a stale API debug binary and failed its new pending-state assertion; rebuilding the API resolved the test setup issue, and the rerun passed 29 assertions.
 - No live Microsoft registration or sign-in success is claimed.
 - No live PSN registration or sign-in success is claimed.
 - No independent security/protocol review has been completed.
