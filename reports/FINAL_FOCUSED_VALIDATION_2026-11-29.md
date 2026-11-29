@@ -51,17 +51,17 @@ Revocation is enforced at the server boundary, not only in the dashboard. The sy
 No provider-success claim is made.
 
 - Microsoft managed registration/sign-in: **unverified**. Earlier evidence showed candidate resolution could return an empty page before assertion preparation; this was repaired with strict account matching and diagnostics. A local registration result is intentionally `Pending` until Microsoft visibly retains the credential.
-- PlayStation managed registration/sign-in: **unverified**.
+- PlayStation managed registration/sign-in: **managed registration rejected in supervised testing**. The same disposable PSN account successfully created and then used a normal/native passkey in a separate control profile, while the managed flow reached the company approval/Windows Hello step, created an SPR `Pending` record, and PlayStation displayed its passkey-creation failure. This isolates the current failure to managed authenticator/provider compatibility; the SPR record remains pending and is not activated.
 - Personal Bitwarden-vault resolver: preserved and regression-tested; its success does not certify central company custody.
 
-No current staging logs contained a new Microsoft or PSN provider attempt during this sprint, so there is no fresh provider evidence to promote either integration to supported status.
+The PSN control evidence is provider evidence for the normal passkey path only; it does not certify the central managed authenticator. Microsoft still requires the equivalent supervised registration and clean-session sign-in test.
 
 ## Remaining gates
 
 1. Supervised disposable-account Microsoft registration: confirm the provider lists the credential, then explicitly activate the pending record.
-2. Repeat the same registration, clean-session sign-in, exact-account selection, cancellation, and revocation matrix for Microsoft and PSN.
+2. Keep the managed PSN record pending and disabled from rollout; do not create additional managed Sony records unless the provider compatibility design changes.
 3. Complete an independent review of remote authenticator trust, WebAuthn registration/assertion semantics, key custody/recovery, RP/origin/challenge binding, and compromise impact.
-4. Keep managed mode private-LAN/VPN staging-only until both gates pass. Do not expose the service publicly or claim production readiness.
+4. Keep managed mode private-LAN/VPN staging-only until the remaining gates pass. Do not expose the service publicly or claim production readiness.
 
 ## Recommended next action
 
