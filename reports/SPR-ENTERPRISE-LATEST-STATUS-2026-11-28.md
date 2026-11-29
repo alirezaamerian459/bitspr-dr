@@ -98,6 +98,7 @@ The central company-passkey feature is still deliberately disabled. No productio
 - The managed registration flow reached the staging service and completed the protected central operation successfully (`registration/options` 200, operation retrieval 200, operation completion 200).
 - The Microsoft account did not retain or list the new passkey afterward.
 - Result: central credential generation passed, but Microsoft provider registration acceptance failed or remains unconfirmed. The managed authenticator must remain experimental and is not production-compatible based on this attempt.
+- The test window was closed afterward: staging `SPRE_ENABLE_MANAGED_CREDENTIALS=false`, the Chrome policy is `spreManagedMode=0`, and the staging container remains healthy.
 
 ### Manual CEO tests
 
