@@ -1,7 +1,7 @@
 # SPR Enterprise — Bitwarden Source Reuse Strategy
 
 Date: 2026-12-01
-Status: Source audit complete; no implementation changes made
+Status: Source audit complete; external-vault reuse path implemented in staging code
 
 ## Executive recommendation
 
@@ -152,8 +152,28 @@ The server should store an externally held record and the CEO dashboard should s
 - Managed PSN provider retention: unverified.
 - Bitwarden source reuse audit: complete.
 - Bitwarden server source audit: blocked because no server checkout is present.
-- External metadata bridge: not implemented in this audit.
+- External metadata bridge: implemented in the enterprise API and managed extension path; targeted extension tests pass.
 - Independent security/protocol review: outstanding.
+
+### 8.1 Implemented reuse path
+
+The managed connection now advertises `credentialMode: external`. In that mode:
+
+- registration delegates entirely to Bitwarden's native `Fido2AuthenticatorService.makeCredential`;
+- after native registration succeeds, the extension sends only RP ID, HTTPS origin and account label to SPR;
+- SPR stores an active metadata/assignment record with no `ProtectedPasskeyRow` and no signing key;
+- authentication first re-checks the approved company session, employee permission, exact website rule and (when metadata exists) the assigned account, then delegates to native `Fido2AuthenticatorService.getAssertion`;
+- old connections without a mode are upgraded from the authenticated `/managed/status` response;
+- central signing endpoints remain available only as isolated experimental code and are not used by the external mode.
+
+The API also gates every central operation behind the explicit staging-only
+`SPRE_ENABLE_CENTRAL_AUTHENTICATOR=true` switch. With the normal staging configuration
+the status is `credentialMode: external`, central registration/assertion operations return
+`managed_disabled`, and only the native Bitwarden bridge is active.
+
+The CEO UI labels these records as native Bitwarden credentials with SPR ownership metadata and explains that disable/delete actions do not remove provider credentials or existing provider sessions.
+
+Targeted extension tests cover native assertion authorization and metadata recording. The browser production build completed successfully with existing unused-entry warnings. The enterprise C# build could not run on the development machine because it has only the .NET 8 SDK while the project targets .NET 10; this requires the staging/build host's .NET 10 SDK for final server verification.
 
 ## 9. Final recommendation
 

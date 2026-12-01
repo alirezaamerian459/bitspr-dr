@@ -24,6 +24,7 @@ public sealed record ManagedOperationView(Guid Id, bool Registration, string Rel
     string AccountLabel, DateTimeOffset ExpiresAtUtc, DeviceOptions Approval);
 public sealed record ManagedCredentialResult(Guid Id, string CredentialId, string AuthenticatorData,
     string? AttestationObject = null, string? PublicKey = null, string? Signature = null, string? UserHandle = null);
+public sealed record ExternalCredentialAuthorization(bool HasManagedMetadata);
 
 /// <summary>Safe, non-sensitive authorization classification for managed requests.</summary>
 public sealed class ManagedAccessException(string code) : UnauthorizedAccessException
@@ -39,6 +40,78 @@ public sealed class ManagedAccessException(string code) : UnauthorizedAccessExce
 public sealed class ManagedCredentialService(EnterpriseDbContext database, SessionService sessions,
     DeviceService devices, OrganizationManagementService management, IDataProtectionProvider protection, TimeProvider clock)
 {
+    /// <summary>
+    /// Records company ownership metadata after the native Bitwarden authenticator has
+    /// completed provider registration. No provider credential, private key, or WebAuthn
+    /// response is accepted or stored here.
+    /// </summary>
+    public async Task<Guid> RegisterExternalCredentialAsync(Guid actorId, string token, string rpId,
+        string origin, string accountLabel)
+    {
+        var (member, _, _) = await RequireDeviceSessionAsync(actorId, token);
+        await RequirePermissionAsync(member, registration: true);
+        await RequireRuleAsync(member.OrganizationId, rpId, origin);
+        ValidateAccountLabel(accountLabel);
+
+        // Replays after a successful provider registration must not create an unbounded
+        // stream of duplicate company records. Multiple distinct provider passkeys for
+        // the same account remain representable by separate native vault entries; SPR
+        // intentionally stores only an ownership/assignment record.
+        var existing = await database.Credentials
+            .Where(c => c.OrganizationId == member.OrganizationId && c.CreatorId == member.Id &&
+                c.RelyingPartyId == rpId && c.AccountLabel == accountLabel && c.State == (int)CredentialState.Active)
+            .OrderByDescending(c => c.Id)
+            .FirstOrDefaultAsync();
+        if (existing is not null)
+        {
+            if (!await database.Assignments.AnyAsync(a => a.OrganizationId == member.OrganizationId &&
+                a.CredentialId == existing.Id && a.MemberId == member.Id))
+            {
+                database.Assignments.Add(new AssignmentRow { OrganizationId = member.OrganizationId,
+                    CredentialId = existing.Id, MemberId = member.Id });
+                await database.SaveChangesAsync();
+            }
+            return existing.Id;
+        }
+
+        var id = Guid.NewGuid();
+        database.Credentials.Add(new CredentialRow { Id = id, OrganizationId = member.OrganizationId,
+            CreatorId = member.Id, RelyingPartyId = rpId, AccountLabel = accountLabel,
+            State = (int)CredentialState.Active });
+        database.Assignments.Add(new AssignmentRow { OrganizationId = member.OrganizationId,
+            CredentialId = id, MemberId = member.Id });
+        database.Audit.Add(new AuditRow { Id = Guid.NewGuid(), OrganizationId = member.OrganizationId,
+            ActorId = member.Id, TargetId = id, Action = "credential.external_register", Result = "success",
+            OccurredAtUtc = clock.GetUtcNow() });
+        await database.SaveChangesAsync();
+        return id;
+    }
+
+    /// <summary>
+    /// Re-checks company session, permissions and exact website policy before a native
+    /// Bitwarden assertion. If metadata exists for an RP, an account hint must be assigned
+    /// and active; if no metadata exists yet, legacy personal-vault use remains compatible.
+    /// </summary>
+    public async Task<ExternalCredentialAuthorization> AuthorizeExternalUseAsync(Guid actorId, string token,
+        string rpId, string origin, string? accountHint)
+    {
+        var (member, _, _) = await RequireDeviceSessionAsync(actorId, token);
+        await RequirePermissionAsync(member, registration: false);
+        await RequireRuleAsync(member.OrganizationId, rpId, origin);
+        if (accountHint?.Length > 320 || accountHint?.Any(char.IsControl) == true)
+            throw new ArgumentException("Invalid selection hint.");
+
+        var metadata = database.Credentials.Where(c => c.OrganizationId == member.OrganizationId &&
+            c.RelyingPartyId == rpId && c.State == (int)CredentialState.Active &&
+            !database.ProtectedPasskeys.Any(k => k.OrganizationId == member.OrganizationId && k.Id == c.Id) &&
+            (member.Role == (int)MemberRole.Administrator || database.Assignments.Any(a =>
+                a.OrganizationId == member.OrganizationId && a.CredentialId == c.Id && a.MemberId == member.Id)));
+        if (!await metadata.AnyAsync()) return new ExternalCredentialAuthorization(false);
+        if (!string.IsNullOrEmpty(accountHint) && !await metadata.AnyAsync(c => c.AccountLabel == accountHint))
+            throw new ManagedAccessException("account_hint_no_match");
+        return new ExternalCredentialAuthorization(true);
+    }
+
     public async Task<IReadOnlyList<ManagedCandidate>> CandidatesAsync(Guid actorId, string token, string rpId,
         string origin, string[]? allowCredentialIds, string? accountHint = null)
     {
@@ -268,6 +341,11 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
         var rule = await database.MemberPermissions.AsNoTracking().SingleOrDefaultAsync(p => p.MemberId == member.Id && p.OrganizationId == member.OrganizationId);
         if (rule is not null && !(registration ? rule.CanRegister : rule.CanUse))
             throw new ManagedAccessException("employee_permission_denied");
+    }
+    private static void ValidateAccountLabel(string accountLabel)
+    {
+        if (string.IsNullOrWhiteSpace(accountLabel) || accountLabel.Length > 320 || accountLabel.Any(char.IsControl))
+            throw new ArgumentException("Invalid account label.");
     }
     private async Task RequireRuleAsync(Guid orgId, string rpId, string origin)
     {

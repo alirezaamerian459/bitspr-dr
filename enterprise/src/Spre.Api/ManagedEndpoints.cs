@@ -7,15 +7,40 @@ internal static class ManagedEndpoints
 {
     internal static void MapManagedEndpoints(this WebApplication app, bool enabled)
     {
+        // The native Bitwarden authenticator is the provider-facing path. Central
+        // server-side signing stays isolated unless explicitly enabled for a reviewed
+        // staging experiment.
+        var centralEnabled = Environment.GetEnvironmentVariable("SPRE_ENABLE_CENTRAL_AUTHENTICATOR") == "true";
         var routes = app.MapGroup("/api/v1/managed").RequireRateLimiting("managed");
         routes.MapGet("/status", async (HttpContext context, SessionService sessions) =>
             await sessions.ResolveAsync(Token(context)) is null ? Results.Unauthorized() : Results.Ok(new {
-                enabled, providerCompatibility = "unverified", requiresPerOperationAuthenticator = true }));
-        routes.MapPost("/candidates", async (HttpContext context, CandidateRequest request, SessionService sessions, ManagedCredentialService keys) =>
+                enabled, credentialMode = centralEnabled ? "central" : "external",
+                providerCompatibility = centralEnabled ? "unverified" : "bitwarden-native",
+                requiresPerOperationAuthenticator = centralEnabled }));
+        routes.MapPost("/external-credentials", async (HttpContext context, ExternalCredentialRequest request,
+            SessionService sessions, ManagedCredentialService keys) =>
         {
             var actor = await sessions.ResolveAsync(Token(context));
             if (actor is null) return Results.Unauthorized();
             if (!enabled) return Disabled();
+            return await Run(async () => Results.Ok(new {
+                credentialId = await keys.RegisterExternalCredentialAsync(actor.Id, Token(context),
+                    request.RelyingPartyId, request.Origin, request.AccountLabel) }));
+        });
+        routes.MapPost("/external-use", async (HttpContext context, ExternalUseRequest request,
+            SessionService sessions, ManagedCredentialService keys) =>
+        {
+            var actor = await sessions.ResolveAsync(Token(context));
+            if (actor is null) return Results.Unauthorized();
+            if (!enabled) return Disabled();
+            return await Run(async () => Results.Ok(await keys.AuthorizeExternalUseAsync(actor.Id, Token(context),
+                request.RelyingPartyId, request.Origin, request.AccountHint)));
+        });
+        routes.MapPost("/candidates", async (HttpContext context, CandidateRequest request, SessionService sessions, ManagedCredentialService keys) =>
+        {
+            var actor = await sessions.ResolveAsync(Token(context));
+            if (actor is null) return Results.Unauthorized();
+            if (!enabled || !centralEnabled) return Disabled();
             return await Run(async () => Results.Ok(await keys.CandidatesAsync(actor.Id, Token(context), request.RelyingPartyId, request.Origin, request.AllowCredentialIds, request.AccountHint)));
         });
         routes.MapPost("/candidates/page", async (HttpContext context, CandidatePageRequest request,
@@ -23,7 +48,7 @@ internal static class ManagedEndpoints
         {
             var actor = await sessions.ResolveAsync(Token(context));
             if (actor is null) return Results.Unauthorized();
-            if (!enabled) return Disabled();
+            if (!enabled || !centralEnabled) return Disabled();
             return await Run(async () => Results.Ok(await keys.CandidatesPageAsync(actor.Id, Token(context),
                 request.RelyingPartyId, request.Origin, request.AllowCredentialIds, request.AccountHint,
                 request.Offset ?? 0, request.Limit ?? 100)));
@@ -32,21 +57,21 @@ internal static class ManagedEndpoints
         {
             var actor = await sessions.ResolveAsync(Token(context));
             if (actor is null) return Results.Unauthorized();
-            if (!enabled) return Disabled();
+            if (!enabled || !centralEnabled) return Disabled();
             return await Run(async () => Results.Ok(await keys.BeginRegistrationAsync(actor.Id, Token(context), request)));
         });
         routes.MapPost("/assertion/options", async (HttpContext context, ManagedAssertionRequest request, SessionService sessions, ManagedCredentialService keys) =>
         {
             var actor = await sessions.ResolveAsync(Token(context));
             if (actor is null) return Results.Unauthorized();
-            if (!enabled) return Disabled();
+            if (!enabled || !centralEnabled) return Disabled();
             return await Run(async () => Results.Ok(await keys.BeginAssertionAsync(actor.Id, Token(context), request)));
         });
         routes.MapGet("/operations/{id:guid}", async (HttpContext context, Guid id, SessionService sessions, ManagedCredentialService keys) =>
         {
             var actor = await sessions.ResolveAsync(Token(context));
             if (actor is null) return Results.Unauthorized();
-            if (!enabled) return Disabled();
+            if (!enabled || !centralEnabled) return Disabled();
             return await Run(async () => Results.Ok(await keys.GetOperationAsync(actor.Id, Token(context), id)));
         });
         routes.MapPost("/operations/{id:guid}/complete", async (HttpContext context, Guid id, CompleteOperationRequest request,
@@ -54,7 +79,7 @@ internal static class ManagedEndpoints
         {
             var actor = await sessions.ResolveAsync(Token(context));
             if (actor is null) return Results.Unauthorized();
-            if (!enabled) return Disabled();
+            if (!enabled || !centralEnabled) return Disabled();
             if (request.Proof is null) return Results.BadRequest(new { error = "invalid_input" });
             return await Run(async () => Results.Ok(await keys.CompleteAsync(actor.Id, Token(context), id, request.Proof)));
         });
@@ -62,7 +87,7 @@ internal static class ManagedEndpoints
         {
             var actor = await sessions.ResolveAsync(Token(context));
             if (actor is null) return Results.Unauthorized();
-            if (!enabled) return Disabled();
+            if (!enabled || !centralEnabled) return Disabled();
             return await Run(async () => { await keys.CancelAsync(actor.Id, Token(context), id); return Results.NoContent(); });
         });
         routes.MapGet("/permissions", async (HttpContext context, SessionService sessions, ManagedPolicyService policy) =>
@@ -120,6 +145,8 @@ internal static class ManagedEndpoints
     private sealed record CandidateRequest(string RelyingPartyId, string Origin, string[]? AllowCredentialIds, string? AccountHint);
     private sealed record CandidatePageRequest(string RelyingPartyId, string Origin, string[]? AllowCredentialIds,
         string? AccountHint, int? Offset, int? Limit);
+    private sealed record ExternalCredentialRequest(string RelyingPartyId, string Origin, string AccountLabel);
+    private sealed record ExternalUseRequest(string RelyingPartyId, string Origin, string? AccountHint);
     private sealed record CompleteOperationRequest(AuthenticatorAssertionRawResponse Proof);
     private sealed record PermissionRequest(bool CanRegister, bool CanUse, string CurrentPassword);
     private sealed record RuleRequest(string RelyingPartyId, string Origin, bool Enabled, bool CompanyAccountsAcknowledged, string CurrentPassword);

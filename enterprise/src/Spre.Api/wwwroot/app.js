@@ -327,7 +327,8 @@ function credentialsPage() {
     element("div", {}, text("strong", credential.accountLabel), text("small", credential.relyingPartyId),
       text("small", credential.hasProtectedKey ?
         (credential.state === 0 ? "Protected central key · provider registration pending verification" :
-          "Protected central key · website registration unverified") : "Metadata only"),
+          "Protected central key · website registration unverified") :
+        "Native Bitwarden credential · SPR stores ownership metadata only"),
       element("div", { class: "status-line" }, pill(["Pending", "Active", "Disabled", "Quarantined", "Pending deletion", "Deleted"][credential.state]))),
     state.me.role === 1 ? element("div", { class: "actions" },
       button("Assignments", () => assignmentModal(credential), "btn small"),
@@ -337,7 +338,7 @@ function credentialsPage() {
       credential.state === 1 ? button("Disable", () => changeCredentialState(credential, "Disabled"), "btn small danger") : null,
       [2, 3].includes(credential.state) ? button("Enable", () => changeCredentialState(credential, "Active"), "btn small") : null,
       [2, 3].includes(credential.state) ? button("Request deletion", () => deletionDialog(credential, "request"), "btn small danger") : null,
-      credential.state === 4 ? button("Cancel deletion", () => confirmAction("Cancel local deletion", "The key will remain disabled until explicitly enabled.",
+      credential.state === 4 ? button("Cancel deletion", () => confirmAction(credential.hasProtectedKey ? "Cancel local deletion" : "Cancel ownership-record deletion", "The record will remain disabled until explicitly enabled.",
         async currentPassword => { await api(`/credentials/${credential.id}/deletion`, "POST", { action: "cancel", currentPassword }); await refresh(); }, "Deletion cancelled."), "btn small") : null,
       credential.state === 4 ? button("Finalize local deletion", () => deletionDialog(credential, "finalize"), "btn small danger") : null,
       credential.state === 1 ? button("Quarantine", () => changeCredentialState(credential, "Quarantined"), "btn small") : null) : null));
@@ -620,13 +621,17 @@ function deletionDialog(credential, action) {
     event.preventDefault(); const data = new FormData(event.currentTarget); dialog.closeDialog();
     await task(async () => { await api(`/credentials/${credential.id}/deletion`, "POST", {
       action, currentPassword: String(data.get("currentPassword")), confirmationLabel: String(data.get("confirmationLabel") || ""),
-      alternativeAccessAcknowledged: acknowledgment.checked }); await refresh(); }, action === "request" ? "Deletion requested. The seven-day retention period has started." : "Local key deleted; metadata retained.");
-  } }, text("p", "Deletion removes the key from this server after a seven-day retention period. It does not remove the website's registered passkey or existing website sessions. Encrypted backups may retain older key material.", "hint"),
+       alternativeAccessAcknowledged: acknowledgment.checked }); await refresh(); }, action === "request" ? "Deletion requested. The seven-day retention period has started." :
+       (credential.hasProtectedKey ? "Local key deleted; metadata retained." : "SPR metadata deleted; the provider credential is unchanged."));
+  } }, text("p", credential.hasProtectedKey ?
+    "Deletion removes the key from this server after a seven-day retention period. It does not remove the website's registered passkey or existing website sessions. Encrypted backups may retain older key material." :
+    "Deletion removes this SPR ownership record after a seven-day retention period. It does not remove the native Bitwarden credential, the website's registered passkey, or existing website sessions.", "hint"),
     credential.deletionAvailableAtUtc ? text("p", `Deletion available after ${new Date(credential.deletionAvailableAtUtc).toLocaleString()}.`) : null,
     element("label", {}, acknowledgment, " I verified alternative account access/recovery, or intentionally accept loss of access."),
     action === "finalize" ? field(`Type the account label: ${credential.accountLabel}`, "confirmationLabel") : null,
-    field("Your current password", "currentPassword", "password"), element("button", { type: "submit", class: "btn danger" }, action === "request" ? "Request deletion" : "Delete local key"));
-  const dialog = modal("Local credential deletion", credential.accountLabel, form, []);
+    field("Your current password", "currentPassword", "password"), element("button", { type: "submit", class: "btn danger" }, action === "request" ? "Request deletion" :
+      (credential.hasProtectedKey ? "Delete local key" : "Delete ownership record")));
+  const dialog = modal(credential.hasProtectedKey ? "Local credential deletion" : "Ownership record deletion", credential.accountLabel, form, []);
 }
 function assignmentModal(credential) {
   const checks = state.employees.filter(e => e.state === 1 || credential.assignedMemberIds.includes(e.id)).map(employee => {
@@ -636,7 +641,7 @@ function assignmentModal(credential) {
   });
   const list = element("div", { class: "check-list" }, ...checks);
   const passwordField = field("Your current password", "currentPassword", "password");
-  const dialog = modal("Manage assignments", `Choose who may use ${credential.accountLabel} through the company service. Metadata-only records cannot sign in.`,
+  const dialog = modal("Manage assignments", `Choose which employees may use ${credential.accountLabel}. Native Bitwarden credentials remain provider-facing; SPR assignments control company access checks.`,
     element("div", { class: "stack" }, list, passwordField),
     [button("Save assignments", () => { const selected = [...list.querySelectorAll("input:checked")].map(input => input.value);
       const currentPassword = passwordField.querySelector("input").value;

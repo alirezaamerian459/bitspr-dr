@@ -55,6 +55,17 @@ var registration = new ManagedRegistrationRequest(rpId, Encode(registrationClien
 await Denied<UnauthorizedAccessException>(async () => { await protectedKeys.BeginRegistrationAsync(employeeId, token, registration); }, "unapproved RP rejected");
 await Denied<UnauthorizedAccessException>(async () => { await policy.ListRulesAsync(employeeId); }, "employee cannot list administrative RP rules");
 await policy.SetRuleAsync(adminId, rpId, rpOrigin, enabled: true);
+var externalMetadataId = await protectedKeys.RegisterExternalCredentialAsync(employeeId, token, rpId, rpOrigin, user.Name);
+var externalMetadata = await db.Credentials.SingleAsync(c => c.Id == externalMetadataId);
+Check(externalMetadata.State == (int)CredentialState.Active &&
+    !await db.ProtectedPasskeys.AnyAsync(k => k.Id == externalMetadataId) &&
+    await db.Assignments.AnyAsync(a => a.CredentialId == externalMetadataId && a.MemberId == employeeId),
+    "native Bitwarden registration records active ownership metadata without a signing key");
+Check((await protectedKeys.AuthorizeExternalUseAsync(employeeId, token, rpId, rpOrigin, user.Name)).HasManagedMetadata,
+    "native Bitwarden use is authorized by the active company metadata assignment");
+await Denied<UnauthorizedAccessException>(async () =>
+    await protectedKeys.AuthorizeExternalUseAsync(employeeId, token, rpId, rpOrigin, "missing@example.test"),
+    "native Bitwarden account hint cannot bypass company assignment");
 var emptyPage = await protectedKeys.CandidatesPageAsync(employeeId, token, rpId, rpOrigin, [], "missing@example.test", 0, 100);
 Check(emptyPage.Candidates.Count == 0 && emptyPage.DiagnosticCode == "no_eligible_company_credential",
     "empty managed inventory returns a redacted diagnostic code");
