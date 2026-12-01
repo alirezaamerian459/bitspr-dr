@@ -10,7 +10,7 @@ This report records the current release-preparation evidence. It preserves the n
 
 | Item | Result | Evidence |
 |---|---|---|
-| Stable Git checkpoint | **PASSED** | Root commits `275a08f` and `8879973`; tags `spr-stage4-acceptance-2026-12-01` and `spr-stage4-acceptance-2026-12-01-r2`. A final release-prep tag will be created after this report and the concurrency harness are committed. |
+| Stable Git checkpoint | **PASSED** | Release-preparation commit `46c7faa`; tag `spr-release-prep-2026-12-01`. Earlier acceptance tags `spr-stage4-acceptance-2026-12-01` and `spr-stage4-acceptance-2026-12-01-r2` remain available. |
 | Browser extension build | **PASSED** | `bitwarden-clients/apps/browser/build` exists and was owner-tested with Microsoft and PlayStation. Staging package: [`spr-enterprise-browser-extension-staging-20261201.zip`](../artifacts/spr-enterprise-browser-extension-staging-20261201.zip). SHA-256: `F5A686F9DEA09384BFFBEE704D1836433C19279E7DC527B14384BA91E711A7FC`. |
 | Ubuntu image | **PASSED** | Compose project `spre-stage4`; image `spre-local:staging-20261201-r3`; prior rollback image `spre-local:staging-20261128` retained. |
 | Managed metadata mode | **PASSED** | `SPRE_ENABLE_MANAGED_CREDENTIALS=true` during the isolated test window. |
