@@ -57,7 +57,7 @@ Root repository commits include:
 - `6a4ea8b` — external metadata revocation enforcement.
 - `9e18c83` — dashboard ownership wording.
 - `d63966a` — reactivation regression test.
-- pending — final stabilization patch for Windows recovery PFX validation (to be committed with the final report).
+- pending — final stabilization patch for Windows recovery PFX validation, certificate-key handling, smoke portability and private backup artifacts (to be committed with the final report).
 
 Bitwarden checkout commits include:
 
@@ -80,7 +80,9 @@ Both local repositories are clean after the latest commits.
 - Live metadata capture was observed in the CEO dashboard.
 - Disabling a recorded credential blocked the subsequent Microsoft login attempt.
 - Recovery checks now pass repeatedly after making the synthetic certificate password portable and using Windows-compatible certificate key storage.
-- Ubuntu staging was rebuilt as `spre-local:staging-20261201`; the replacement container is healthy with external mode enabled and central signing disabled.
+- Ubuntu staging was rebuilt as `spre-local:staging-20261201-r3`; the replacement container is healthy with zero restarts, external mode enabled and central signing disabled. An encrypted recovery bundle was created with owner-only permissions (`0600`).
+- Loopback HTTP/MFA checks pass (15 assertions) with the local .NET 10 SDK. The Windows self-signed HTTPS harness still fails before its first assertion while importing its synthetic TLS certificate; staging TLS remains verified independently on Ubuntu.
+- Linux HTTPS/MFA staging checks pass (24 assertions) inside a .NET 10 SDK container on Ubuntu, including external metadata registration and authorization with central signing disabled.
 
 ## Remaining problems and limitations
 
@@ -118,11 +120,15 @@ The stale-session cleanup fix is built and tested locally, but each Chrome profi
 
 The recovery failure was isolated to Windows PFX import: the synthetic test used a long/punctuation-containing base64 certificate password with ephemeral key storage, which can surface as `CryptographicException: The system cannot find the file specified`. The recovery tool now rejects incompatible Windows certificate-password formats early and uses Windows-compatible machine key storage; the synthetic fixture uses a 32-character hexadecimal password. Recovery passes repeatedly. Existing installations whose protection-certificate password violates this portability policy require an approved certificate/password migration before Windows-side recovery rehearsal.
 
-### 9. Remote deployment and provider matrix remain open
+### 9. Backup artifact permissions
+
+Encrypted SQLite backups and recovery bundles now receive owner-only permissions on Unix (`0600`). The server-side rehearsal produced a private bundle successfully. Windows does not expose Unix mode bits, so storage ACL review remains part of deployment review.
+
+### 10. Remote deployment and provider matrix remain open
 
 The Ubuntu container was previously healthy, but the latest extension build and final server image must still be validated together on staging. Microsoft and PSN need repeated tests with authorized disposable accounts, including registration, sign-in, assignment removal, disable/re-enable and employee suspension.
 
-### 10. Licensing and production readiness
+### 11. Licensing and production readiness
 
 The Bitwarden client checkout is GPLv3 unless a path states otherwise; commercial Bitwarden-license modules and branding require separate legal review. No production distribution, public exposure or employee rollout is approved yet.
 

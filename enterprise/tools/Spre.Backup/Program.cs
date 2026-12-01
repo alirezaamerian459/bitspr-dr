@@ -56,6 +56,8 @@ try
             await stream.WriteAsync(ciphertext);
             await stream.FlushAsync();
         }
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(output, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         CryptographicOperations.ZeroMemory(key);
         CryptographicOperations.ZeroMemory(plaintext);
         Console.WriteLine("Encrypted SQLite snapshot created.");

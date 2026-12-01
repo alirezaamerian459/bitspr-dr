@@ -543,8 +543,11 @@ static X509Certificate2 LoadCertificate(string pathSetting, string passwordFileS
 {
     var path = Environment.GetEnvironmentVariable(pathSetting) ?? throw new InvalidOperationException($"{pathSetting} is required.");
     var passwordFile = Environment.GetEnvironmentVariable(passwordFileSetting) ?? throw new InvalidOperationException($"{passwordFileSetting} is required.");
-    // Windows Schannel needs a profile-backed key container for server TLS certificates.
-    var storage = forTls && OperatingSystem.IsWindows() ? X509KeyStorageFlags.DefaultKeySet : X509KeyStorageFlags.EphemeralKeySet;
+    // Windows Schannel and ASP.NET Data Protection need a persisted key container;
+    // ephemeral import can fail later when the key is used by the provider.
+    var storage = OperatingSystem.IsWindows()
+        ? X509KeyStorageFlags.MachineKeySet
+        : X509KeyStorageFlags.EphemeralKeySet;
     var certificate = X509CertificateLoader.LoadPkcs12FromFile(path, File.ReadAllText(passwordFile).TrimEnd('\r', '\n'), storage);
     if (!certificate.HasPrivateKey || certificate.NotBefore.ToUniversalTime() > DateTime.UtcNow || certificate.NotAfter.ToUniversalTime() <= DateTime.UtcNow)
         throw new InvalidOperationException("Certificate requires a private key and current validity.");

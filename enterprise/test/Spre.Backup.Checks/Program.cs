@@ -38,6 +38,10 @@ try
     }
     var passphrase = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
     Check(await Run("backup", source, encrypted, passphrase) == 0, "backup succeeds");
+    if (!OperatingSystem.IsWindows())
+        Check((File.GetUnixFileMode(encrypted) & (UnixFileMode.GroupRead | UnixFileMode.GroupWrite |
+            UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute)) == 0,
+            "backup file is private");
     Check(File.ReadAllBytes(encrypted).AsSpan().IndexOf("synthetic-marker"u8) < 0,
         "backup does not contain plaintext marker");
     Check(await Run("restore", encrypted, badRestore, "incorrect-passphrase-123456789") != 0 &&
@@ -62,7 +66,7 @@ try
     await File.WriteAllBytesAsync(tampered, bytes);
     Check(await Run("restore", tampered, badRestore, passphrase) != 0 && !File.Exists(badRestore),
         "tampered backup cannot restore");
-    Console.WriteLine("SPRE backup checks passed (9 assertions).");
+    Console.WriteLine($"SPRE backup checks passed ({(OperatingSystem.IsWindows() ? 9 : 10)} assertions).");
 }
 finally
 {

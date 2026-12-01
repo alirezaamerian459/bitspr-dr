@@ -27,9 +27,14 @@ var password = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 var container = args.Contains("--container");
 var https = container || args.Contains("--https");
 var containerName = $"spre-check-{Guid.NewGuid():N}";
-var certificatePassword = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
-var certificatePath = Path.Combine(directory, "protection.pfx");
-var certificatePasswordFile = Path.Combine(directory, "protection-password");
+// Keep synthetic PFX passwords portable across Windows certificate stores.
+// Base64 can exceed the platform's accepted password length or include punctuation.
+var certificatePassword = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+var protectionCertificatePassword = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+var certificatePath = Path.Combine(directory, "tls.pfx");
+var certificatePasswordFile = Path.Combine(directory, "tls-password");
+var protectionCertificatePath = Path.Combine(directory, "protection.pfx");
+var protectionCertificatePasswordFile = Path.Combine(directory, "protection-password");
 string fingerprint;
 using (var rsa = RSA.Create(2048))
 {
@@ -41,6 +46,13 @@ using (var rsa = RSA.Create(2048))
     await File.WriteAllBytesAsync(certificatePath, certificate.Export(X509ContentType.Pfx, certificatePassword));
     await File.WriteAllTextAsync(certificatePasswordFile, certificatePassword);
     fingerprint = certificate.GetCertHashString(HashAlgorithmName.SHA256);
+}
+using (var rsa = RSA.Create(2048))
+{
+    var request = new CertificateRequest("CN=SPRE-Synthetic-Protection", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+    using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddDays(1));
+    await File.WriteAllBytesAsync(protectionCertificatePath, certificate.Export(X509ContentType.Pfx, protectionCertificatePassword));
+    await File.WriteAllTextAsync(protectionCertificatePasswordFile, protectionCertificatePassword);
 }
 var framework = Path.GetFileName(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory));
 var api = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, $"../../../../../src/Spre.Api/bin/Debug/{framework}/Spre.Api.dll"));
@@ -62,12 +74,16 @@ if (https)
     process.StartInfo.Environment["SPRE_BIND_ADDRESS"] = "127.0.0.1";
     process.StartInfo.Environment["SPRE_TLS_CERT_PATH"] = certificatePath;
     process.StartInfo.Environment["SPRE_TLS_CERT_PASSWORD_FILE"] = certificatePasswordFile;
+    process.StartInfo.Environment["SPRE_PROTECTION_CERT_PATH"] = protectionCertificatePath;
+    process.StartInfo.Environment["SPRE_PROTECTION_CERT_PASSWORD_FILE"] = protectionCertificatePasswordFile;
     process.StartInfo.Environment["SPRE_ENABLE_MANAGED_CREDENTIALS"] = "true";
 }
 process.StartInfo.Environment["SPRE_PORT"] = port.ToString();
 process.StartInfo.Environment["SPRE_KEY_RING_PATH"] = Path.Combine(directory, "keys");
-process.StartInfo.Environment["SPRE_PROTECTION_CERT_PATH"] = certificatePath;
-process.StartInfo.Environment["SPRE_PROTECTION_CERT_PASSWORD_FILE"] = certificatePasswordFile;
+// Use the synthetic certificate for the test key ring on Windows where DPAPI
+// is unavailable to a non-interactive child process.
+process.StartInfo.Environment["SPRE_PROTECTION_CERT_PATH"] = protectionCertificatePath;
+process.StartInfo.Environment["SPRE_PROTECTION_CERT_PASSWORD_FILE"] = protectionCertificatePasswordFile;
 process.StartInfo.Environment["Logging__LogLevel__Default"] = "Information";
 if (container)
 {
@@ -75,8 +91,8 @@ if (container)
     Directory.CreateDirectory(secrets);
     File.Copy(certificatePath, Path.Combine(secrets, "tls.pfx"));
     File.Copy(certificatePasswordFile, Path.Combine(secrets, "tls-password"));
-    File.Copy(certificatePath, Path.Combine(secrets, "protection.pfx"));
-    File.Copy(certificatePasswordFile, Path.Combine(secrets, "protection-password"));
+    File.Copy(protectionCertificatePath, Path.Combine(secrets, "protection.pfx"));
+    File.Copy(protectionCertificatePasswordFile, Path.Combine(secrets, "protection-password"));
     await File.WriteAllTextAsync(Path.Combine(secrets, "bootstrap-password"), password);
     process.StartInfo = new ProcessStartInfo("docker")
         { RedirectStandardError = true, RedirectStandardOutput = true, CreateNoWindow = true };
@@ -97,6 +113,7 @@ if (https) handler.ServerCertificateCustomValidationCallback = (_, certificate, 
     certificate is not null && certificate.GetCertHashString(HashAlgorithmName.SHA256) == fingerprint &&
     (errors & SslPolicyErrors.RemoteCertificateNameMismatch) == 0;
 using var client = new HttpClient(handler) { BaseAddress = new Uri($"{(https ? "https" : "http")}://127.0.0.1:{port}"), Timeout = TimeSpan.FromSeconds(5) };
+using var readinessClient = new HttpClient(handler) { BaseAddress = client.BaseAddress, Timeout = TimeSpan.FromMilliseconds(750) };
 var checks = 0;
 process.Start();
 var stdout = process.StandardOutput.ReadToEndAsync();
@@ -109,8 +126,9 @@ try
     for (var attempt = 0; attempt < (container ? 600 : 100); attempt++)
     {
         if (process.HasExited) throw new Exception("API startup failed. No account material logged by test.");
-        try { using var health = await client.GetAsync("/health"); ready = health.IsSuccessStatusCode; }
+        try { using var health = await readinessClient.GetAsync("/health"); ready = health.IsSuccessStatusCode; }
         catch (HttpRequestException) { }
+        catch (OperationCanceledException) { }
         if (ready) break;
         await Task.Delay(100);
     }
@@ -208,12 +226,22 @@ finally
     await Task.WhenAll(stdout, stderr);
     if ((stdout.Result + stderr.Result).Contains(privateSearchMarker, StringComparison.Ordinal) ||
         (stdout.Result + stderr.Result).Contains(password, StringComparison.Ordinal) ||
-        (stdout.Result + stderr.Result).Contains(certificatePassword, StringComparison.Ordinal))
+        (stdout.Result + stderr.Result).Contains(certificatePassword, StringComparison.Ordinal) ||
+        (stdout.Result + stderr.Result).Contains(protectionCertificatePassword, StringComparison.Ordinal))
     {
         Console.Error.WriteLine("Server diagnostics exposed synthetic private input."); failed = true;
     }
     if (failed)
     {
+        var diagnosticText = (stdout.Result + "\n" + stderr.Result)
+            .Replace(password, "<redacted>", StringComparison.Ordinal)
+            .Replace(certificatePassword, "<redacted>", StringComparison.Ordinal)
+            .Replace(protectionCertificatePassword, "<redacted>", StringComparison.Ordinal)
+            .Replace(privateSearchMarker, "<redacted>", StringComparison.Ordinal);
+        var diagnostics = diagnosticText.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Where(line => line.Contains("Exception", StringComparison.OrdinalIgnoreCase) || line.TrimStart().StartsWith("at ", StringComparison.Ordinal))
+            .Take(20);
+        Console.Error.WriteLine("Server diagnostics:\n" + string.Join(Environment.NewLine, diagnostics));
         var types = System.Text.RegularExpressions.Regex.Matches(stdout.Result + stderr.Result, @"\b(?:[A-Za-z0-9_]+\.)*[A-Za-z0-9_]+Exception\b")
             .Select(match => match.Value).Distinct().Take(10);
         Console.Error.WriteLine("Server exception types: " + string.Join(", ", types));
@@ -230,7 +258,11 @@ return failed ? 1 : 0;
 async Task<JsonElement> Post(string url, object body)
 {
     using var response = await client.PostAsJsonAsync(url, body);
-    if (!response.IsSuccessStatusCode) throw new Exception($"HTTP check failed at {url}: {(int)response.StatusCode}");
+    if (!response.IsSuccessStatusCode)
+    {
+        var bodyText = await response.Content.ReadAsStringAsync();
+        throw new Exception($"HTTP check failed at {url}: {(int)response.StatusCode} {bodyText[..Math.Min(bodyText.Length, 200)]}");
+    }
     using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
     return json.RootElement.Clone();
 }
@@ -253,6 +285,22 @@ async Task VerifyManagedFlow()
         Check(bound.IsSuccessStatusCode, "HTTP session bound after WebAuthn verification");
     var currentSessions = await client.GetFromJsonAsync<JsonElement>("/api/v1/me/sessions");
     Check(currentSessions.EnumerateArray().Any(s => s.GetProperty("isCurrent").GetBoolean() && s.GetProperty("deviceId").GetGuid() == deviceId), "bound device exposed to extension connection check");
+    var managedStatus = await client.GetFromJsonAsync<JsonElement>("/api/v1/managed/status");
+    var credentialMode = managedStatus.GetProperty("credentialMode").GetString();
+    Check(credentialMode == "external" || credentialMode == "central", "managed mode status is explicit");
+    if (credentialMode == "external")
+    {
+        using (var rule = await client.PostAsJsonAsync("/api/v1/managed/rules", new { relyingPartyId = "accounts.example.test",
+            origin = "https://accounts.example.test", enabled = true, companyAccountsAcknowledged = true, currentPassword = password }))
+            Check(rule.IsSuccessStatusCode, "HTTP external RP rule configured");
+        using (var registered = await client.PostAsJsonAsync("/api/v1/managed/external-credentials", new {
+            relyingPartyId = "accounts.example.test", origin = "https://accounts.example.test", accountLabel = "synthetic@example.test" }))
+            Check(registered.IsSuccessStatusCode, "HTTP external metadata registration accepted");
+        using (var used = await client.PostAsJsonAsync("/api/v1/managed/external-use", new {
+            relyingPartyId = "accounts.example.test", origin = "https://accounts.example.test", accountHint = "synthetic@example.test" }))
+            Check(used.IsSuccessStatusCode, "HTTP external metadata authorization accepted");
+        return;
+    }
     using (var rule = await client.PostAsJsonAsync("/api/v1/managed/rules", new { relyingPartyId = "accounts.example.test",
         origin = "https://accounts.example.test", enabled = true, companyAccountsAcknowledged = true, currentPassword = password }))
         Check(rule.IsSuccessStatusCode, "HTTP RP rule configured");
@@ -324,7 +372,7 @@ async Task VerifyContainerRecovery(Guid administratorId)
     Check(!await db.Sessions.AnyAsync() && !await db.Devices.AnyAsync(d => d.State != 2) &&
         (await db.Members.SingleAsync(m => m.Id == administratorId)).MustChangePassword && await db.ProtectedPasskeys.CountAsync() == 1,
         "Linux restore invalidates access and preserves organization key");
-    using var certificate = X509CertificateLoader.LoadPkcs12FromFile(Path.Combine(recovered, "protection.pfx"), certificatePassword);
+    using var certificate = X509CertificateLoader.LoadPkcs12FromFile(Path.Combine(recovered, "protection.pfx"), protectionCertificatePassword);
     var provider = DataProtectionProvider.Create(new DirectoryInfo(Path.Combine(recovered, "keys")), settings =>
         settings.SetApplicationName("SPR Enterprise").ProtectKeysWithCertificate(certificate).DisableAutomaticKeyGeneration());
     try

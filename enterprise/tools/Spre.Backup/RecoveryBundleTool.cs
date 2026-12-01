@@ -84,9 +84,14 @@ internal static class RecoveryBundleTool
                     stage = "encryption";
                     if (bytes.Length > Limit) throw new InvalidDataException("Bundle exceeds size limit.");
                     var encrypted = Encrypt(bytes, phrase);
-                    await using var stream = new FileStream(output, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                    createdOutput = true;
-                    await stream.WriteAsync(encrypted); stream.Flush(flushToDisk: true);
+                    await using (var stream = new FileStream(output, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    {
+                        createdOutput = true;
+                        await stream.WriteAsync(encrypted);
+                        stream.Flush(flushToDisk: true);
+                    }
+                    if (!OperatingSystem.IsWindows())
+                        File.SetUnixFileMode(output, UnixFileMode.UserRead | UnixFileMode.UserWrite);
                 }
                 finally { CryptographicOperations.ZeroMemory(bytes); Clear(bundle); }
                 Console.WriteLine("Encrypted application recovery bundle created. Keep its passphrase independently.");
