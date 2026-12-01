@@ -1,6 +1,6 @@
 # Install and operate SPR Enterprise staging
 
-This package runs the independent management service on a Linux VPS, an organization-controlled Linux PC, or a supported Linux container VM. Local Linux Docker tests passed on Docker Desktop. It has not been installed on your remote host. Managed credential operations remain experimental and disabled by default; read [ADR-014](../../docs/decisions/ADR-014-managed-authenticator-boundary.md) before enabling them for disposable compatibility tests.
+This package runs the independent management service on a Linux VPS, an organization-controlled Linux PC, or a supported Linux container VM. Local Linux Docker tests passed on Docker Desktop. It has not been installed on your remote host. Managed company metadata operations are disabled by default; when enabled, the provider-facing path is the native Bitwarden authenticator. The experimental server-side signer remains separately disabled; read [ADR-014](../../docs/decisions/ADR-014-managed-authenticator-boundary.md) before enabling either compatibility path for disposable tests.
 
 ## Prepare the host
 
@@ -44,7 +44,7 @@ Generate reviewable policy files with PowerShell 7:
 
 The script writes files only. A host administrator reviews/imports the Windows `.reg` under HKLM for Chrome, or installs the Linux JSON in `/etc/opt/chrome/policies/managed/`. It does not alter registry or browser policy automatically. Reload policies at `chrome://policy`, confirm `spreManagedMode` and `spreServerOrigin` under this exact extension, reload the extension and refresh both company/provider tabs. The generator's `-Disable` option emits managed mode false. Do not configure a server through untrusted employee input. See [Chromium policy documentation](https://new.chromium.org/administrators/configuring-policy-for-extensions/).
 
-For compatibility testing only, enable the server managed flag on the isolated HTTPS staging host. The guarded `toggle-managed-staging.sh` helper requires an explicit acknowledgement, backs up `staging.env`, validates the compose configuration and waits for a healthy replacement container:
+For external-vault staging, enable the company metadata flag while keeping `SPRE_ENABLE_CENTRAL_AUTHENTICATOR=false`. The native Bitwarden authenticator creates and signs provider passkeys; SPR receives only non-secret ownership metadata and re-checks company authorization before native assertions. The guarded `toggle-managed-staging.sh` helper requires an explicit acknowledgement, backs up `staging.env`, validates the compose configuration and waits for a healthy replacement container:
 
 ```sh
 chmod 700 ./toggle-managed-staging.sh
@@ -57,7 +57,9 @@ Disable it again after the test window, or whenever results are inconclusive:
 ./toggle-managed-staging.sh --project spre-stage4 --env-file /home/thunder/spre-enterprise/staging.env disable
 ```
 
-Enroll a native company authenticator, obtain administrator approval and verify the current session with it. Syncable authenticators cannot be approved as unique devices. Connect the company extension from My account and keep that tab open. The extension obtains only a session token; each credential operation still requires a fresh approved authenticator proof. No employee needs the CEO password. Company mode fails closed when disconnected and has no personal-vault signing fallback.
+Enroll a native company authenticator, obtain administrator approval and verify the current session with it. Syncable authenticators cannot be approved as unique devices. Connect the company extension from My account and keep that tab open. The extension obtains only a session token; each managed operation re-checks the approved device session, employee permissions and exact RP/origin rule. No employee needs the CEO password. Company mode fails closed when disconnected. Disable/quarantine/delete controls affect SPR metadata and future company authorization only; they do not remove a provider passkey or an already-established provider session.
+
+The server-side signer is not enabled by the command above. It requires the separate explicit `SPRE_ENABLE_CENTRAL_AUTHENTICATOR=true` environment setting on an isolated staging host and must remain off for normal Microsoft/PSN testing.
 
 ## Back up all custody assets
 

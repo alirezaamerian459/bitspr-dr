@@ -10,6 +10,7 @@ services:
     environment:
       SPRE_PUBLIC_ORIGIN: ${SPRE_PUBLIC_ORIGIN:?Set the HTTPS origin including port 8443}
       SPRE_ENABLE_MANAGED_CREDENTIALS: ${SPRE_ENABLE_MANAGED_CREDENTIALS:-false}
+      SPRE_ENABLE_CENTRAL_AUTHENTICATOR: ${SPRE_ENABLE_CENTRAL_AUTHENTICATOR:-false}
       SPRE_TLS_CERT_PATH: /run/secrets/tls.pfx
       SPRE_TLS_CERT_PASSWORD_FILE: /run/secrets/tls-password
       SPRE_PROTECTION_CERT_PATH: /run/secrets/protection.pfx

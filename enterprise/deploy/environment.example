@@ -8,3 +8,6 @@ SPRE_SECRETS_DIRECTORY=/absolute/path/to/spre-secrets
 SPRE_AUDIT_RETENTION_DAYS=0
 # Enable only for isolated compatibility tests until independent review and provider checks pass.
 SPRE_ENABLE_MANAGED_CREDENTIALS=false
+# Keep the experimental server-side signer disabled. Native Bitwarden is the provider-facing path.
+# Enable only on an isolated staging host after a separate protocol/security approval.
+SPRE_ENABLE_CENTRAL_AUTHENTICATOR=false
