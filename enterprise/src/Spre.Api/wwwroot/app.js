@@ -347,7 +347,7 @@ function credentialsPage() {
     state.credentialAssignee ? element("div", { class: "notice" }, "Showing one employee's vault. ", button("Show all permitted records", () => {
       state.credentialAssignee = null; state.credentialOffset = 0; task(refresh, "Passkeys refreshed.");
     }, "btn small")) : null,
-    element("div", { class: "notice" }, "Metadata records contain no signing key. Central keys require an approved authenticator for each operation; website registration and provider compatibility are separately verified."),
+    element("div", { class: "notice" }, "Native Bitwarden records keep signing keys in Bitwarden's encrypted vault; SPR stores ownership metadata and applies company access checks. Experimental central keys require a separate approved-authenticator operation and provider compatibility review."),
     ...list, list.length ? null : element("section", { class: "card empty" }, "No company passkeys are connected yet."));
 }
 function vaultsPage() {
