@@ -122,10 +122,10 @@ No architectural migration was performed during this stabilization sprint.
 
 - Full HTTPS/container verification is pending a Docker-enabled runner.
 - Microsoft and PSN provider acceptance is not independently revalidated for this final build.
-- Alias reconciliation and large-inventory performance measurements remain open; exact matching stays fail-safe.
+- Alias reconciliation remains open; the 1,000/5,000/10,000 synthetic inventory benchmark passed with bounded page p50 below 21 ms in the local run.
 - Independent WebAuthn/cryptographic security review is outstanding.
 - Bitwarden licensing, branding, distribution, and employee rollout review is outstanding.
-- Backup restore rehearsal on an isolated Ubuntu target and certificate/password migration procedure need owner sign-off. Existing installations whose protection-certificate password exceeds 32 characters or contains non-ASCII-alphanumeric characters need an approved migration before Windows-side recovery.
+- Isolated Ubuntu backup restoration completed under lockdown; certificate/password migration procedure still needs owner sign-off. Existing installations whose protection-certificate password exceeds 32 characters or contains non-ASCII-alphanumeric characters need an approved migration before Windows-side recovery.
 - Production exposure remains disabled; staging is private-LAN/VPN only.
 
 ## Recommended next action

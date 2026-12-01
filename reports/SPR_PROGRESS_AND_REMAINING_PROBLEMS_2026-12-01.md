@@ -83,6 +83,8 @@ Both local repositories are clean after the latest commits.
 - Ubuntu staging was rebuilt as `spre-local:staging-20261201-r3`; the replacement container is healthy with zero restarts, external mode enabled and central signing disabled. An encrypted recovery bundle was created with owner-only permissions (`0600`).
 - Loopback HTTP/MFA checks pass (15 assertions) with the local .NET 10 SDK. The Windows self-signed HTTPS harness still fails before its first assertion while importing its synthetic TLS certificate; staging TLS remains verified independently on Ubuntu.
 - Linux HTTPS/MFA staging checks pass (24 assertions) inside a .NET 10 SDK container on Ubuntu, including external metadata registration and authorization with central signing disabled.
+- Isolated Ubuntu bundle restoration passed under lockdown: SQLite integrity was `ok`, sessions/recovery codes were cleared, the recovery administrator requires reconciliation, and organization credential/assignment counts were preserved.
+- Synthetic inventory performance passed at 1,000, 5,000 and 10,000 records per employee; bounded credential page p50 remained below 21 ms in the final run.
 
 ## Remaining problems and limitations
 
