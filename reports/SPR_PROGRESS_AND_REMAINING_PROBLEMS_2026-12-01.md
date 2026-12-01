@@ -74,6 +74,7 @@ Both local repositories are clean after the latest commits.
 - Managed synthetic checks: 30 assertions passed.
 - Application checks: 57 assertions passed.
 - Dashboard tests: 8/8 passed.
+- Windows PowerShell API smoke test: passed after compatibility fixes to random-secret generation and basic HTTP parsing.
 - Chrome production extension build: completed successfully; existing unused-entry TypeScript warnings remain.
 - Native Microsoft/PSN baseline testing previously demonstrated provider-facing native operation.
 - Live metadata capture was observed in the CEO dashboard.

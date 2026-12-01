@@ -29,6 +29,8 @@ This was a recovery-fixture/platform-compatibility defect, not a bypass in Data 
   - Uses Windows-compatible key storage when loading the restored certificate.
 - `enterprise/deploy/README.md`
   - Documents the portable protection-certificate password requirement and the need for an approved migration if an existing password is incompatible.
+- `enterprise/test/smoke-api.ps1`
+  - Uses Windows PowerShell-compatible random-secret generation and basic HTTP parsing.
 
 No private keys, passwords, raw WebAuthn responses, challenges, tokens, or account inventories were added to source or logs.
 
@@ -58,6 +60,7 @@ Additional checks:
 - SPR API build: passed, 0 warnings and 0 errors.
 - Dashboard Node tests: 8/8 passed.
 - Dashboard JavaScript syntax check: passed.
+- Windows PowerShell API smoke test: passed after the compatibility fixes.
 - Synthetic WebAuthn proof: 8/8 passed; this does not establish provider compatibility or trusted physical user presence.
 - Smart resolver tests: 5/5 passed.
 - Managed FIDO2 service tests: 14/14 passed.

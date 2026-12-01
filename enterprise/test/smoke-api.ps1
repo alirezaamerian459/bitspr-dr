@@ -7,9 +7,15 @@ $dbPath = Join-Path $localDir ('spre-smoke-' + [guid]::NewGuid().ToString('N') +
 $apiPath = Join-Path $repoRoot 'enterprise\src\Spre.Api\bin\Debug\net10.0\Spre.Api.dll'
 $dotnetPath = Join-Path $repoRoot '.local\dotnet10\dotnet.exe'
 if (-not (Test-Path $dotnetPath)) { $dotnetPath = (Get-Command dotnet).Source }
-$adminPassword = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-$employeePassword = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-$employeeNewPassword = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+function New-RandomSecret([int]$length = 32) {
+    $bytes = New-Object byte[] $length
+    $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $generator.GetBytes($bytes) } finally { $generator.Dispose() }
+    [Convert]::ToBase64String($bytes)
+}
+$adminPassword = New-RandomSecret
+$employeePassword = New-RandomSecret
+$employeeNewPassword = New-RandomSecret
 $env:SPRE_DEV_DB_PATH = $dbPath
 $env:SPRE_DEV_ADMIN_PASSWORD = $adminPassword
 $priorMfaSetting = $env:SPRE_REQUIRE_MFA
@@ -27,11 +33,11 @@ try {
         catch { Start-Sleep -Milliseconds 200 }
     }
     if (-not $ready) { throw 'API did not start.' }
-    $html = Invoke-WebRequest "$base/"
+    $html = Invoke-WebRequest "$base/" -UseBasicParsing
     if ($html.Content -notlike '*Company vault*') { throw 'Dashboard was not served.' }
-    try { Invoke-WebRequest "$base/api/v1/login" -Method Post -ContentType 'application/json' -Body '{"username":"!","password":"invalid"}' | Out-Null;
+    try { Invoke-WebRequest "$base/api/v1/login" -UseBasicParsing -Method Post -ContentType 'application/json' -Body '{"username":"!","password":"invalid"}' | Out-Null;
         throw 'Invalid login identifier succeeded.' }
-    catch [Microsoft.PowerShell.Commands.HttpResponseException] {
+    catch {
         if ([int]$_.Exception.Response.StatusCode -ne 401) { throw }
     }
     $login = Invoke-RestMethod "$base/api/v1/login" -Method Post -ContentType 'application/json' -Body (
@@ -50,37 +56,37 @@ try {
     $employeeLogin = Invoke-RestMethod "$base/api/v1/login" -Method Post -ContentType 'application/json' -Body (
         @{ username = 'smoke-employee'; password = $employeeNewPassword } | ConvertTo-Json)
     $employeeHeaders = @{ Authorization = 'Bearer ' + $employeeLogin.accessToken }
-    $ownSessionResponse = Invoke-WebRequest "$base/api/v1/me/sessions" -Headers $employeeHeaders
+    $ownSessionResponse = Invoke-WebRequest "$base/api/v1/me/sessions" -UseBasicParsing -Headers $employeeHeaders
     $ownSessions = @($ownSessionResponse.Content | ConvertFrom-Json)
     if ($ownSessions.Count -ne 1 -or -not $ownSessions[0].isCurrent -or
         $ownSessionResponse.Content -match 'tokenHash|accessToken') { throw 'Session list mismatch or secret disclosure.' }
     $adminSessions = Invoke-RestMethod "$base/api/v1/me/sessions" -Headers $adminHeaders
-    try { Invoke-WebRequest "$base/api/v1/me/sessions/$($adminSessions[0].id)" -Method Delete -Headers $employeeHeaders | Out-Null;
+    try { Invoke-WebRequest "$base/api/v1/me/sessions/$($adminSessions[0].id)" -UseBasicParsing -Method Delete -Headers $employeeHeaders | Out-Null;
         throw 'Employee revoked another account session.' }
-    catch [Microsoft.PowerShell.Commands.HttpResponseException] {
+    catch {
         if ([int]$_.Exception.Response.StatusCode -ne 404) { throw }
     }
     $adminVaults = @(Invoke-RestMethod "$base/api/v1/vaults" -Headers $adminHeaders)
     $employeeVaults = @(Invoke-RestMethod "$base/api/v1/vaults" -Headers $employeeHeaders)
     if ($adminVaults[0].Count -ne 2 -or $employeeVaults[0].Count -ne 1 -or
         $employeeVaults[0].memberId -ne $employee.id) { throw 'Vault isolation mismatch.' }
-    try { Invoke-WebRequest "$base/api/v1/employees" -Headers $employeeHeaders | Out-Null;
+    try { Invoke-WebRequest "$base/api/v1/employees" -UseBasicParsing -Headers $employeeHeaders | Out-Null;
         throw 'Employee gained admin access.' }
-    catch [Microsoft.PowerShell.Commands.HttpResponseException] {
+    catch {
         if ([int]$_.Exception.Response.StatusCode -ne 403) { throw }
     }
-    try { Invoke-WebRequest "$base/api/v1/employees/$($employee.id)/state" -Method Patch `
+    try { Invoke-WebRequest "$base/api/v1/employees/$($employee.id)/state" -UseBasicParsing -Method Patch `
         -Headers $adminHeaders -ContentType 'application/json' -Body '{"state":"Suspended","currentPassword":"wrong"}' | Out-Null;
         throw 'Sensitive action accepted a wrong admin password.' }
-    catch [Microsoft.PowerShell.Commands.HttpResponseException] {
+    catch {
         if ([int]$_.Exception.Response.StatusCode -ne 400) { throw }
     }
     Invoke-RestMethod "$base/api/v1/employees/$($employee.id)/state" -Method Patch `
         -Headers $adminHeaders -ContentType 'application/json' -Body (
         @{ state = 'Suspended'; currentPassword = $adminPassword } | ConvertTo-Json) | Out-Null
-    try { Invoke-WebRequest "$base/api/v1/me" -Headers $employeeHeaders | Out-Null;
+    try { Invoke-WebRequest "$base/api/v1/me" -UseBasicParsing -Headers $employeeHeaders | Out-Null;
         throw 'Suspended session remained active.' }
-    catch [Microsoft.PowerShell.Commands.HttpResponseException] {
+    catch {
         if ([int]$_.Exception.Response.StatusCode -ne 401) { throw }
     }
     Write-Output 'SPRE HTTP smoke passed: dashboard, admin identity, onboarding, vault and session isolation, employee denial, admin reauthentication, suspension.'
