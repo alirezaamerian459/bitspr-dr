@@ -71,6 +71,8 @@ await Denied<UnauthorizedAccessException>(async () =>
     await protectedKeys.AuthorizeExternalUseAsync(employeeId, token, rpId, rpOrigin, user.Name),
     "disabled external metadata cannot silently fall back to a native credential");
 await management.SetCredentialStateAsync(adminId, externalMetadataId, CredentialState.Active);
+Check((await protectedKeys.AuthorizeExternalUseAsync(employeeId, token, rpId, rpOrigin, user.Name)).HasManagedMetadata,
+    "re-enabled external metadata authorizes native use again");
 var emptyPage = await protectedKeys.CandidatesPageAsync(employeeId, token, rpId, rpOrigin, [], "missing@example.test", 0, 100);
 Check(emptyPage.Candidates.Count == 0 && emptyPage.DiagnosticCode == "no_eligible_company_credential",
     "empty managed inventory returns a redacted diagnostic code");
