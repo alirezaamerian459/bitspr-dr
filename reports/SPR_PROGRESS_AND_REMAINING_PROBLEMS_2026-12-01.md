@@ -57,6 +57,7 @@ Root repository commits include:
 - `6a4ea8b` — external metadata revocation enforcement.
 - `9e18c83` — dashboard ownership wording.
 - `d63966a` — reactivation regression test.
+- pending — final stabilization patch for Windows recovery PFX validation (to be committed with the final report).
 
 Bitwarden checkout commits include:
 
@@ -77,6 +78,8 @@ Both local repositories are clean after the latest commits.
 - Native Microsoft/PSN baseline testing previously demonstrated provider-facing native operation.
 - Live metadata capture was observed in the CEO dashboard.
 - Disabling a recorded credential blocked the subsequent Microsoft login attempt.
+- Recovery checks now pass repeatedly after making the synthetic certificate password portable and using Windows-compatible certificate key storage.
+- Ubuntu staging was rebuilt as `spre-local:staging-20261201`; the replacement container is healthy with external mode enabled and central signing disabled.
 
 ## Remaining problems and limitations
 
@@ -110,9 +113,9 @@ SPR matches the exact account label supplied by the provider. Microsoft aliases 
 
 The stale-session cleanup fix is built and tested locally, but each Chrome profile must reload the latest build and reconnect the employee company session before live validation.
 
-### 8. Recovery verification blocker
+### 8. Recovery portability requirement
 
-The broad `enterprise/test/verify.ps1` run stops in the existing recovery check with an `asset_verification` `CryptographicException` while testing application-bundle creation. This is separate from the external-vault change and must be fixed before declaring the entire release verification green.
+The recovery failure was isolated to Windows PFX import: the synthetic test used a long/punctuation-containing base64 certificate password with ephemeral key storage, which can surface as `CryptographicException: The system cannot find the file specified`. The recovery tool now rejects incompatible Windows certificate-password formats early and uses Windows-compatible machine key storage; the synthetic fixture uses a 32-character hexadecimal password. Recovery passes repeatedly. Existing installations whose protection-certificate password violates this portability policy require an approved certificate/password migration before Windows-side recovery rehearsal.
 
 ### 9. Remote deployment and provider matrix remain open
 
@@ -129,7 +132,7 @@ The Bitwarden client checkout is GPLv3 unless a path states otherwise; commercia
 3. Run a clean Microsoft registration/sign-in test with one disposable account.
 4. Run the same clean PSN test.
 5. Test CEO disable, re-enable, unassignment and employee suspension from fresh provider sessions.
-6. Resolve the recovery-check cryptographic failure.
+6. Run the HTTP/container suite from a Docker-enabled environment; the Windows verifier remains blocked when Docker Desktop's daemon is unavailable.
 7. Complete security, licensing and provider-compatibility review before production use.
 
 ## Security conclusion

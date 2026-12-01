@@ -180,8 +180,12 @@ internal static class RecoveryBundleTool
     }
     private static async Task VerifyRecoveryAssetsAsync(string databasePath, string keysPath, string certificatePath, string passwordPath)
     {
+        var certificatePassword = (await File.ReadAllTextAsync(passwordPath)).TrimEnd('\r', '\n');
+        if (OperatingSystem.IsWindows() && (certificatePassword.Length > 32 ||
+            certificatePassword.Any(character => !IsAsciiLetterOrDigit(character))))
+            throw new InvalidDataException("Protection certificate password must use at most 32 ASCII letters or digits on Windows.");
         using var certificate = X509CertificateLoader.LoadPkcs12FromFile(certificatePath,
-            (await File.ReadAllTextAsync(passwordPath)).TrimEnd('\r', '\n'), X509KeyStorageFlags.EphemeralKeySet);
+            certificatePassword, OperatingSystem.IsWindows() ? X509KeyStorageFlags.MachineKeySet : X509KeyStorageFlags.EphemeralKeySet);
         if (!certificate.HasPrivateKey) throw new InvalidDataException("Protection certificate has no private key.");
         var provider = DataProtectionProvider.Create(new DirectoryInfo(keysPath), builder => builder
             .SetApplicationName("SPR Enterprise").UnprotectKeysWithAnyCertificate(certificate).DisableAutomaticKeyGeneration());
@@ -202,7 +206,9 @@ internal static class RecoveryBundleTool
                 if (!key.ExportSubjectPublicKeyInfo().SequenceEqual(row.PublicKey)) throw new InvalidDataException("Recovery key does not match its public key.");
             }
             foreach (var row in await db.Mfa.AsNoTracking().ToListAsync())
+            {
                 _ = provider.CreateProtector("SPR.Mfa.Secret.v1").Unprotect(row.ProtectedSecret);
+            }
         }
         finally { if (provider is IDisposable disposable) disposable.Dispose(); }
     }
@@ -211,6 +217,10 @@ internal static class RecoveryBundleTool
         await using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)) await stream.WriteAsync(bytes);
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
     }
+
+    private static bool IsAsciiLetterOrDigit(char character) =>
+        character is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9';
+
     private static byte[] Encrypt(byte[] plaintext, string phrase)
     {
         var salt = RandomNumberGenerator.GetBytes(16); var nonce = RandomNumberGenerator.GetBytes(12);

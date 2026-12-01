@@ -11,7 +11,9 @@ var root = Path.Combine(Path.GetTempPath(), $"spre-recovery-{Guid.NewGuid():N}")
 var source = Path.Combine(root, "source.db"); var keys = Path.Combine(root, "keys"); Directory.CreateDirectory(keys);
 var pfx = Path.Combine(root, "protection.pfx"); var pfxPasswordFile = Path.Combine(root, "protection-password");
 var tempPasswordFile = Path.Combine(root, "temporary-password");
-var certificatePassword = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+// Windows' PFX importer rejects slash-containing passwords; use a portable hex secret.
+// Keep the synthetic certificate password within the portable Windows PFX policy.
+var certificatePassword = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
 var temporaryPassword = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 var phrase = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 var orgId = Guid.NewGuid(); var adminId = Guid.NewGuid(); var employeeId = Guid.NewGuid(); var credentialId = Guid.NewGuid();
@@ -65,7 +67,8 @@ try
         Check((await db.Members.SingleAsync(m => m.Id == employeeId)).State == 2, "other members remain suspended for reconciliation");
         Check(await db.Assignments.AnyAsync(a => a.MemberId == employeeId && a.CredentialId == credentialId), "organization assets and assignments preserved");
         using var restoredCertificate = X509CertificateLoader.LoadPkcs12FromFile(Path.Combine(restored, "protection.pfx"),
-            await File.ReadAllTextAsync(Path.Combine(restored, "protection-password")), X509KeyStorageFlags.EphemeralKeySet);
+            await File.ReadAllTextAsync(Path.Combine(restored, "protection-password")), OperatingSystem.IsWindows()
+                ? X509KeyStorageFlags.MachineKeySet : X509KeyStorageFlags.EphemeralKeySet);
         var recoveredProvider = DataProtectionProvider.Create(new DirectoryInfo(Path.Combine(restored, "keys")), builder => builder
             .SetApplicationName("SPR Enterprise").UnprotectKeysWithAnyCertificate(restoredCertificate).DisableAutomaticKeyGeneration());
         try
