@@ -57,7 +57,7 @@ Root repository commits include:
 - `6a4ea8b` — external metadata revocation enforcement.
 - `9e18c83` — dashboard ownership wording.
 - `d63966a` — reactivation regression test.
-- pending — final stabilization patch for Windows recovery PFX validation, certificate-key handling, smoke portability and private backup artifacts (to be committed with the final report).
+- `2de835c` — final stabilization: Windows certificate-key handling, portable HTTP checks, private backup artifacts and updated reports.
 
 Bitwarden checkout commits include:
 
