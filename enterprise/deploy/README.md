@@ -1,6 +1,6 @@
 # Install and operate SPR Enterprise staging
 
-This package runs the independent management service on a Linux VPS, an organization-controlled Linux PC, or a supported Linux container VM. Local Linux Docker tests passed on Docker Desktop. It has not been installed on your remote host. Managed company metadata operations are disabled by default; when enabled, the provider-facing path is the native Bitwarden authenticator. The experimental server-side signer remains separately disabled; read [ADR-014](../../docs/decisions/ADR-014-managed-authenticator-boundary.md) before enabling either compatibility path for disposable tests.
+This package runs the independent management service on a Linux VPS, an organization-controlled Linux PC, or a supported Linux container VM. The selected private Ubuntu staging host is operational and has passed the documented Linux HTTPS, recovery and supervised provider checks; production deployment remains unapproved. Managed company metadata operations are disabled by default; when enabled, the provider-facing path is the native Bitwarden authenticator. The experimental server-side signer remains separately disabled; read [ADR-014](../../docs/decisions/ADR-014-managed-authenticator-boundary.md) before enabling either compatibility path for disposable tests.
 
 ## Prepare the host
 

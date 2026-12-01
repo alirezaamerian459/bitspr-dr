@@ -72,10 +72,24 @@ No organization-server migration was performed.
 | 1,000 synthetic records/employee | **PASSED** | Authorization p50 `1.27 ms`; bounded credentials page p50 `2.75 ms`. |
 | 5,000 synthetic records/employee | **PASSED** | Authorization p50 `1.70 ms`; bounded credentials page p50 `9.25 ms`. |
 | 10,000 synthetic records/employee | **PASSED** | Authorization p50 `2.58 ms`; bounded credentials page p50 `20.98 ms`. |
-| Concurrent employee load | **NOT TESTED** | No load generator or multi-client concurrency run was performed; add one before production capacity approval. |
+| Concurrent employee load | **PASSED (synthetic harness)** | The .NET 10 SQLite/WAL harness completed 5/10/25/50/100 simultaneous employees with zero operation errors. The harness reports process CPU/RSS and service-layer latency; production host/container metrics still require an Ubuntu run. |
 | Independent security/protocol review | **BLOCKED** | Required before enabling any central signing or production rollout. |
 
 The benchmark is implemented in [Spre.Performance.Checks](C:/Users/DrGame/Desktop/passkey/enterprise/test/Spre.Performance.Checks/Program.cs) and uses synthetic metadata only.
+
+### Concurrent synthetic measurements
+
+The updated harness used a file-backed SQLite database in WAL mode, 100 active metadata records per synthetic employee, three authorization queries, three bounded candidate-page queries and one metadata-registration write per employee. All operations completed without a database-lock or application error. CPU and memory are the benchmark process's aggregate Windows measurements, not a claim about the Ubuntu service container.
+
+| Simultaneous employees | Operations | Errors | Error rate | p50 | p95 | p99 | Process CPU | Peak RSS |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 5 | 35 | 0 | 0.00% | 1.72 ms | 10.79 ms | 19.25 ms | 9.07% | 144.52 MB |
+| 10 | 70 | 0 | 0.00% | 1.60 ms | 3.21 ms | 6.31 ms | 12.42% | 151.01 MB |
+| 25 | 175 | 0 | 0.00% | 1.08 ms | 4.85 ms | 6.22 ms | 8.05% | 170.45 MB |
+| 50 | 350 | 0 | 0.00% | 1.05 ms | 5.43 ms | 6.18 ms | 11.68% | 152.70 MB |
+| 100 | 700 | 0 | 0.00% | 1.12 ms | 5.29 ms | 6.27 ms | 12.39% | 180.84 MB |
+
+Command: `.local/dotnet10/dotnet.exe run --project enterprise/test/Spre.Performance.Checks/Spre.Performance.Checks.csproj --no-build` (Windows, .NET SDK 10.0.404, 2026-12-01). These results justify no infrastructure change for the tested synthetic workload; an Ubuntu service-container run remains an operational follow-up.
 
 ## Regression evidence
 
