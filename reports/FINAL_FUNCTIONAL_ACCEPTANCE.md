@@ -92,6 +92,7 @@ The benchmark is implemented in [Spre.Performance.Checks](C:/Users/DrGame/Deskto
 - Dashboard: 8/8 passed.
 - Windows PowerShell API smoke: passed.
 - Chrome production build: passed; existing non-fatal unused-entry warnings remain.
+- Windows local `dotnet build --no-restore` recheck: **BLOCKED** by the installed SDK (`8.0.424`) not supporting the project's `net10.0` target; this is a workstation toolchain limitation, not an application assertion failure. The prior .NET 10 Linux/container API build remains the authoritative build evidence.
 
 ## Final review gates and recommended order
 
