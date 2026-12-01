@@ -66,6 +66,11 @@ Check((await protectedKeys.AuthorizeExternalUseAsync(employeeId, token, rpId, rp
 await Denied<UnauthorizedAccessException>(async () =>
     await protectedKeys.AuthorizeExternalUseAsync(employeeId, token, rpId, rpOrigin, "missing@example.test"),
     "native Bitwarden account hint cannot bypass company assignment");
+await management.SetCredentialStateAsync(adminId, externalMetadataId, CredentialState.Disabled);
+await Denied<UnauthorizedAccessException>(async () =>
+    await protectedKeys.AuthorizeExternalUseAsync(employeeId, token, rpId, rpOrigin, user.Name),
+    "disabled external metadata cannot silently fall back to a native credential");
+await management.SetCredentialStateAsync(adminId, externalMetadataId, CredentialState.Active);
 var emptyPage = await protectedKeys.CandidatesPageAsync(employeeId, token, rpId, rpOrigin, [], "missing@example.test", 0, 100);
 Check(emptyPage.Candidates.Count == 0 && emptyPage.DiagnosticCode == "no_eligible_company_credential",
     "empty managed inventory returns a redacted diagnostic code");

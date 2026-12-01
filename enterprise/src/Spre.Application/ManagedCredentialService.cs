@@ -101,12 +101,16 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
         if (accountHint?.Length > 320 || accountHint?.Any(char.IsControl) == true)
             throw new ArgumentException("Invalid selection hint.");
 
-        var metadata = database.Credentials.Where(c => c.OrganizationId == member.OrganizationId &&
-            c.RelyingPartyId == rpId && c.State == (int)CredentialState.Active &&
-            !database.ProtectedPasskeys.Any(k => k.OrganizationId == member.OrganizationId && k.Id == c.Id) &&
+        var allMetadata = database.Credentials.Where(c => c.OrganizationId == member.OrganizationId &&
+            c.RelyingPartyId == rpId && c.State != (int)CredentialState.Deleted &&
+            !database.ProtectedPasskeys.Any(k => k.OrganizationId == member.OrganizationId && k.Id == c.Id));
+        if (!await allMetadata.AnyAsync()) return new ExternalCredentialAuthorization(false);
+
+        var metadata = allMetadata.Where(c => c.State == (int)CredentialState.Active &&
             (member.Role == (int)MemberRole.Administrator || database.Assignments.Any(a =>
                 a.OrganizationId == member.OrganizationId && a.CredentialId == c.Id && a.MemberId == member.Id)));
-        if (!await metadata.AnyAsync()) return new ExternalCredentialAuthorization(false);
+        if (!await metadata.AnyAsync())
+            throw new ManagedAccessException("no_eligible_company_credential");
         if (!string.IsNullOrEmpty(accountHint) && !await metadata.AnyAsync(c => c.AccountLabel == accountHint))
             throw new ManagedAccessException("account_hint_no_match");
         return new ExternalCredentialAuthorization(true);

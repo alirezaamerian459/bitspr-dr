@@ -2,6 +2,10 @@
 
 Date: 2026-12-01
 
+Implementation status: external-vault bridge implemented in the local enterprise and
+Bitwarden checkouts; provider-side revocation and centralized private-key custody remain
+intentionally unsupported.
+
 ## Clarified objective
 
 The supported Bitwarden authenticator should create and use Microsoft and PSN passkeys. SPR should provide the company management layer: employee accounts, assignments, permissions, audit history and credential metadata.
@@ -31,14 +35,17 @@ This is not caused by the SPR Pending state. Pending is an internal state and is
 
 Managed PSN registration is also not provider-confirmed.
 
-### 2. SPR does not automatically import normal Bitwarden passkeys
+### 2. SPR did not automatically import normal Bitwarden passkeys (resolved in local code)
 
-When the original Bitwarden authenticator creates a passkey, the current SPR server does not receive a metadata event. Consequently:
+The external-vault bridge now sends a redacted metadata event after the original Bitwarden
+authenticator returns successfully. Before this bridge, the server did not receive an event.
+The remaining limitation is that the event does not contain a private key or provider-side
+revocation handle, so SPR still cannot:
 
-- the CEO dashboard cannot automatically list that passkey;
-- the employee assignment view cannot automatically associate it with the employee;
-- the audit log cannot automatically record its creation;
-- SPR cannot distinguish a provider passkey created in the employee vault from an SPR central credential.
+- delete the provider credential or employee's local private key;
+- prove provider retention beyond the native Bitwarden result;
+- distinguish two native provider passkeys with the same RP and account label without a
+  provider identifier (the metadata record is deliberately minimal).
 
 ### 3. Private-key custody and management are separate
 
@@ -63,9 +70,9 @@ The last read-only SSH health check timed out. Deployment, metadata-bridge testi
 
 The existing lifecycle assumes a central credential and a provider-verification activation action. External-vault records need a distinct source/status so the dashboard does not imply that SPR owns or can revoke the private key.
 
-## Required implementation
+## Implemented bridge and remaining work
 
-### External metadata bridge
+### External metadata bridge (implemented)
 
 After the supported Bitwarden authenticator successfully creates a passkey, the extension should send only:
 
@@ -83,7 +90,11 @@ It must never send:
 - raw WebAuthn responses;
 - cookies or session tokens outside the existing authenticated connection.
 
-The server should create an external-vault credential record, assign it to the employee, and audit the event. The CEO dashboard should label it as externally held.
+The server creates an active external-vault credential record, assigns it to the employee,
+audits the event and labels it as a native Bitwarden credential with SPR ownership metadata.
+Authentication re-checks the employee's approved session, permission, exact RP/origin rule,
+and active assignment before delegating to native Bitwarden. The central signer is disabled
+unless `SPRE_ENABLE_CENTRAL_AUTHENTICATOR=true` is explicitly set for isolated staging.
 
 ### External lifecycle controls
 
@@ -114,14 +125,12 @@ The experimental central signing endpoints should remain isolated and disabled f
 
 ## Recommended order
 
-1. Restore and verify Ubuntu staging.
-2. Add the external metadata record API and source/status field.
-3. Route managed registration and assertion through the original Bitwarden authenticator.
-4. Send a redacted metadata event after successful native registration.
-5. Add CEO dashboard labels and external-record lifecycle actions.
-6. Test Microsoft and PSN with authorized disposable accounts.
-7. Test employee suspension, assignment removal and metadata deletion.
-8. Keep central managed registration disabled for provider compatibility.
+1. Restore and verify Ubuntu staging with the new deployment configuration.
+2. Build/load the updated extension and reconnect the company session so the external mode is stored.
+3. Test native Microsoft and PSN registration with authorized disposable accounts; confirm the CEO receives a metadata record.
+4. Test exact-account sign-in, assignment removal, disable/quarantine and employee suspension.
+5. Test metadata deletion and separately remove provider credentials in Microsoft/PSN when required.
+6. Keep central managed registration disabled for provider compatibility and complete independent review before any central experiment.
 
 ## Production status
 
