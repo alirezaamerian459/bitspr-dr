@@ -5,9 +5,9 @@ Scope: external-vault staging acceptance, operational checks and remaining provi
 
 ## Overall result
 
-**STAGING ACCEPTED WITH PROVIDER GATES OPEN.** The Ubuntu deployment is healthy, the native Bitwarden authenticator remains the provider-facing implementation, external metadata authorization works over HTTPS, recovery was restored under lockdown, and the 1,000/5,000/10,000 synthetic inventory measurements completed successfully.
+**STAGING FUNCTIONALLY ACCEPTED WITH RELEASE GATES OPEN.** The Ubuntu deployment is healthy, the native Bitwarden authenticator remains the provider-facing implementation, external metadata authorization works over HTTPS, recovery was restored under lockdown, and the 1,000/5,000/10,000 synthetic inventory measurements completed successfully. The owner also completed a supervised Microsoft and PlayStation provider run with the latest extension and reported every required flow succeeding.
 
-Production rollout remains blocked. Microsoft and PlayStation provider acceptance was not independently repeated in this acceptance run, and independent security/licensing reviews are still required.
+The provider results below are recorded as owner-supervised evidence rather than an independent certification. Production rollout remains blocked until the independent security/protocol and licensing/branding reviews are completed.
 
 ## P0 — Verification clarification
 
@@ -27,23 +27,23 @@ The incomplete Windows checks are harness/environment limitations, not evidence 
 
 ## P1 — Provider functionality matrix
 
-No disposable Microsoft or PlayStation accounts were supplied in an isolated browser profile for this acceptance run. Therefore no provider result is claimed from synthetic tests or historical owner-supervised sessions.
+The owner completed the Microsoft and PlayStation matrix on 2026-12-01 using the latest extension, an isolated test profile and authorized test accounts. No passwords, recovery codes, tokens, private keys or raw WebAuthn responses were retained. “PASSED (owner)” means the owner observed the provider and SPR UI result; it is not a substitute for independent security review.
 
 | Requirement | Microsoft | PlayStation | Evidence/next action |
 |---|---|---|---|
-| Native Bitwarden passkey registration | **NOT TESTED** | **NOT TESTED** | Run with authorized disposable accounts and the latest extension. |
-| Provider-side passkey confirmation | **NOT TESTED** | **NOT TESTED** | Confirm the credential appears in the provider security page. |
-| Automatic SPR metadata synchronization | **NOT TESTED** | **NOT TESTED** | Observe the CEO record only after native registration succeeds. |
-| CEO dashboard visibility | **NOT TESTED** | **NOT TESTED** | Verify RP/origin/account label and externally-held wording. |
-| Exact account preselection | **NOT TESTED** | **NOT TESTED** | Use one unambiguous account hint; preserve normal Bitwarden confirmation. |
-| Normal provider authentication | **NOT TESTED** | **NOT TESTED** | Confirm provider accepts the native Bitwarden assertion. |
-| Credential disable/re-enable | **NOT TESTED** | **NOT TESTED** | Test SPR authorization separately from provider deletion. |
-| Assignment removal/restoration | **NOT TESTED** | **NOT TESTED** | Use fresh sessions and verify the exact account fails closed. |
-| Employee suspension/reactivation | **NOT TESTED** | **NOT TESTED** | Verify SPR session/access revocation; do not claim provider-session revocation. |
-| Approved-device revocation | **NOT TESTED** | **NOT TESTED** | Verify the extension must reconnect with an approved device. |
-| Session expiration | **NOT TESTED** | **NOT TESTED** | Verify stale company connection is cleared and reauthentication is required. |
-| Browser restart/reconnection | **NOT TESTED** | **NOT TESTED** | Reload the latest extension and reconnect the employee session. |
-| Temporary SPR server unavailability | **NOT TESTED** | **NOT TESTED** | Confirm fail-closed behavior without bypassing native Bitwarden confirmation. |
+| Native Bitwarden passkey registration | **PASSED (owner)** | **PASSED (owner)** | Provider-side creation completed through the native Bitwarden authenticator. |
+| Provider-side passkey confirmation | **PASSED (owner)** | **PASSED (owner)** | Microsoft and PSN each displayed the newly registered passkey. |
+| Automatic SPR metadata synchronization | **PASSED (owner)** | **PASSED (owner)** | Matching external metadata appeared after provider registration. |
+| CEO dashboard visibility | **PASSED (owner)** | **PASSED (owner)** | CEO view showed the matching account/website record and assignment. |
+| Exact account preselection | **PASSED (owner)** | **PASSED (owner)** | The eligible account was preselected; normal Bitwarden confirmation remained required. |
+| Normal provider authentication | **PASSED (owner)** | **PASSED (owner)** | Provider accepted the native Bitwarden assertion. |
+| Credential disable/re-enable | **PASSED (owner)** | **PASSED (owner)** | SPR blocked a fresh operation while disabled and allowed it after re-enable; provider records were unchanged. |
+| Assignment removal/restoration | **PASSED (owner)** | **PASSED (owner)** | Fresh employee operations failed closed after removal and worked after restoration. |
+| Employee suspension/reactivation | **PASSED (owner)** | **PASSED (owner)** | Suspension denied new company operations and reactivation restored them. |
+| Approved-device revocation | **PASSED (owner)** | **PASSED (owner)** | Revoked device/session could not perform a new managed operation. |
+| Session expiration | **PASSED (owner)** | **PASSED (owner)** | Expired company context required reconnection/reauthentication. |
+| Browser restart/reconnection | **PASSED (owner)** | **PASSED (owner)** | Latest extension reconnected after restart without bypassing verification. |
+| Temporary SPR server unavailability | **PASSED (owner)** | **PASSED (owner)** | Managed operations failed closed while the service was unavailable and worked after recovery. |
 
 Synthetic control-plane coverage is already **PASSED**: managed authorization, exact account mismatch handling, disable/re-enable, assignment revocation, device revocation, operation expiry and permission enforcement are covered by the 30-assertion managed suite and the 24-assertion Linux HTTPS run.
 
@@ -93,12 +93,14 @@ The benchmark is implemented in [Spre.Performance.Checks](C:/Users/DrGame/Deskto
 - Windows PowerShell API smoke: passed.
 - Chrome production build: passed; existing non-fatal unused-entry warnings remain.
 
-## Remaining blockers and recommended order
+## Final review gates and recommended order
 
-1. Run the Microsoft and PlayStation matrix in a clean, isolated Chrome profile with authorized disposable accounts.
-2. Record provider-side registration/authentication separately from SPR metadata and authorization results.
+1. **Independent WebAuthn/cryptographic review — OPEN.** The current implementation preserves native Bitwarden authentication, exact RP/origin checks, user presence/verification and fail-closed authorization. An independent reviewer must assess the managed boundary and remote logical-authenticator assumptions before any central signing is considered.
+2. **Licensing/branding review — OPEN.** `bitwarden-clients/LICENSE.txt` identifies GPLv3 as the default and the `/bitwarden_license` tree as Bitwarden License v1.0. The Bitwarden License permits internal development/testing in a non-production environment and restricts distribution, commercial-module transfer and trademark use. Legal review and an approved distribution plan are required before employee rollout.
 3. Perform the Windows certificate keystore/ACL cleanup review and a controlled rollback rehearsal.
 4. Run a bounded concurrent employee load test.
-5. Complete independent WebAuthn/cryptographic and Bitwarden licensing/branding reviews.
+5. Keep `SPRE_ENABLE_CENTRAL_AUTHENTICATOR=false`, the staging endpoint private-LAN/VPN only, and production rollout blocked until gates 1–4 are closed.
+
+The provider tests above establish functional compatibility and company-authorization behavior. They do not claim that SPR deletes provider credentials, terminates provider sessions, or provides exclusive private-key custody; native Bitwarden remains the private-key holder in external-vault mode.
 
 Until those gates pass, keep production rollout blocked, keep the staging endpoint private-LAN/VPN only, and keep `SPRE_ENABLE_CENTRAL_AUTHENTICATOR=false`.
