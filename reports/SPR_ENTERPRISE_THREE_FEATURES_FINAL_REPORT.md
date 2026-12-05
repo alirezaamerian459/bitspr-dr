@@ -17,6 +17,7 @@ This validation pass fixed two repository defects: the managed credential servic
 | Artifact | Result |
 |---|---|
 | SPR checkpoint | `ab69d59` — native organization binding bridge |
+| Validation checkpoint | `50f76cb` — native vault binding validation stabilization |
 | Pinned Bitwarden client checkpoint | `a61be60` — native organization binding reconciliation |
 | Existing Ubuntu deployment | Preserved; not migrated or repointed |
 | Central signing | Disabled |
