@@ -8,7 +8,7 @@ R01–R04: Retain SPR's working selection path. Build separate employee identiti
 
 R05–R09: Organization owns each company credential; creator, owner and assignee are distinct. CEO uses a separate admin identity. Employees can register and use assigned credentials under enforced permissions. Provider account ownership and existing site sessions remain external facts, not conferred by an internal role.
 
-ID01–ID06: Admin-only onboarding with preset unique username, short-lived temporary password, required first change, MFA and device approval; stable opaque employee IDs; self-service username/password change; account states INVITED, ACTIVE, SUSPENDED, REMOVED; secure sessions, reset and audit without plaintext password recovery.
+ID01–ID06: Admin-only onboarding with preset unique username, short-lived temporary password, required first change, native Windows Hello/WebAuthn verification and device approval; stable opaque employee IDs; self-service username/password change; account states INVITED, ACTIVE, SUSPENDED, REMOVED; secure sessions, reset and audit without plaintext password recovery.
 
 AUTH01–AUTH06: Deny by default at server. Virtual vaults are logical assignment views. Explicit restrictions override grants. Assignment, transfer, disable and revocation are authoritative, transactional and audited. External sessions and legacy passkeys need separate provider offboarding.
 

@@ -11,6 +11,7 @@ services:
       SPRE_PUBLIC_ORIGIN: ${SPRE_PUBLIC_ORIGIN:?Set the HTTPS origin including port 8443}
       SPRE_ENABLE_MANAGED_CREDENTIALS: ${SPRE_ENABLE_MANAGED_CREDENTIALS:-false}
       SPRE_ENABLE_CENTRAL_AUTHENTICATOR: ${SPRE_ENABLE_CENTRAL_AUTHENTICATOR:-false}
+      SPRE_LOGIN_METHOD: ${SPRE_LOGIN_METHOD:-windows-hello}
       SPRE_TLS_CERT_PATH: /run/secrets/tls.pfx
       SPRE_TLS_CERT_PASSWORD_FILE: /run/secrets/tls-password
       SPRE_PROTECTION_CERT_PATH: /run/secrets/protection.pfx
@@ -20,6 +21,8 @@ services:
       - spre_data:/data
       - spre_keys:/keys
       - ${SPRE_SECRETS_DIRECTORY:?Set an absolute protected secrets directory}:/run/secrets:ro
+      # Non-secret, read-only release artifacts. Keep this directory on the private LAN/VPN.
+      - ${SPRE_EXTENSION_DOWNLOAD_DIRECTORY:-/var/lib/spre-enterprise/extension-downloads}:/app/wwwroot/downloads:ro
     read_only: true
     tmpfs:
       - /tmp:size=512m,mode=1777

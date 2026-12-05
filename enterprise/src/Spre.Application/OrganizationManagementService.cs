@@ -9,10 +9,10 @@ public sealed record EmployeeView(Guid Id, string Username, MemberRole Role, Mem
 public sealed record CredentialSummary(int TotalCredentials, int ActiveCredentials, int DisabledCredentials, int UnassignedCredentials);
 public sealed record CredentialView(Guid Id, string RelyingPartyId, string AccountLabel,
     CredentialState State, Guid CreatorId, IReadOnlyList<Guid> AssignedMemberIds, bool HasProtectedKey = false,
-    DateTimeOffset? DeletionAvailableAtUtc = null);
+    DateTimeOffset? DeletionAvailableAtUtc = null, bool IsPublic = false);
 public sealed record AuditView(Guid Id, Guid ActorId, Guid TargetId, string Action, string Result, DateTimeOffset OccurredAtUtc);
 public sealed record AuditFilter(string? Action = null, Guid? ActorId = null, DateTimeOffset? FromUtc = null, DateTimeOffset? ToUtc = null);
-public sealed record VirtualVaultView(Guid MemberId, string Name, int ActiveCredentialCount);
+public sealed record VirtualVaultView(Guid MemberId, string Name, int ActiveCredentialCount, bool IsPublic = false);
 
 /// <summary>Organization-scoped management. Actor IDs must come from resolved server sessions.</summary>
 public sealed class OrganizationManagementService(
@@ -47,17 +47,18 @@ public sealed class OrganizationManagementService(
         return new CredentialSummary(await query.CountAsync(),
             await query.CountAsync(c => c.State == (int)CredentialState.Active),
             await query.CountAsync(c => c.State == (int)CredentialState.Disabled || c.State == (int)CredentialState.Quarantined),
-            await query.CountAsync(c => c.State != (int)CredentialState.Deleted && !database.Assignments.Any(a =>
+            await query.CountAsync(c => c.State != (int)CredentialState.Deleted && !c.IsPublic && !database.Assignments.Any(a =>
                 a.OrganizationId == actor.OrganizationId && a.CredentialId == c.Id)));
     }
 
     private IQueryable<CredentialRow> VisibleCredentials(MemberRow actor) => database.Credentials.AsNoTracking()
         .Where(c => c.OrganizationId == actor.OrganizationId &&
-            (actor.Role == (int)MemberRole.Administrator || (c.State == (int)CredentialState.Active && database.Assignments.Any(a =>
-                a.OrganizationId == actor.OrganizationId && a.CredentialId == c.Id && a.MemberId == actor.Id))));
+            (actor.Role == (int)MemberRole.Administrator || (c.State == (int)CredentialState.Active &&
+                (c.IsPublic || database.Assignments.Any(a =>
+                    a.OrganizationId == actor.OrganizationId && a.CredentialId == c.Id && a.MemberId == actor.Id)))));
 
     public async Task<IReadOnlyList<CredentialView>> ListCredentialsAsync(Guid actorId, int offset = 0, int limit = 100,
-        string? search = null, Guid? assigneeId = null)
+        string? search = null, Guid? assigneeId = null, bool publicOnly = false)
     {
         if (offset is < 0 or > 1000000 || limit is < 1 or > 100 || search?.Length > 320 || search?.Any(char.IsControl) == true)
             throw new ArgumentException("Invalid credential page.");
@@ -65,6 +66,7 @@ public sealed class OrganizationManagementService(
         var isAdmin = actor.Role == (int)MemberRole.Administrator;
         if (!isAdmin && assigneeId is not null && assigneeId != actor.Id) throw new UnauthorizedAccessException();
         var query = VisibleCredentials(actor);
+        if (publicOnly) query = query.Where(c => c.IsPublic);
         if (!string.IsNullOrWhiteSpace(search)) query = query.Where(c => c.AccountLabel.Contains(search) || c.RelyingPartyId.Contains(search));
         if (assigneeId is not null) query = query.Where(c => database.Assignments.Any(a =>
             a.OrganizationId == actor.OrganizationId && a.CredentialId == c.Id && a.MemberId == assigneeId));
@@ -79,7 +81,8 @@ public sealed class OrganizationManagementService(
         return credentials.Select(c => new CredentialView(c.Id, c.RelyingPartyId, c.AccountLabel,
             (CredentialState)c.State, c.CreatorId,
             isAdmin ? assignments.Where(a => a.CredentialId == c.Id).Select(a => a.MemberId).ToArray() : [actor.Id], protectedIds.Contains(c.Id),
-            c.DeletionRequestedAtUnixSeconds is { } requestedAt ? DateTimeOffset.FromUnixTimeSeconds(requestedAt).AddDays(7) : null))
+            c.DeletionRequestedAtUnixSeconds is { } requestedAt ? DateTimeOffset.FromUnixTimeSeconds(requestedAt).AddDays(7) : null,
+            c.IsPublic))
             .ToArray();
     }
 
@@ -95,6 +98,8 @@ public sealed class OrganizationManagementService(
             c.State == (int)CredentialState.Active);
         if (!activeCredential) return false;
         if (actor.Role == (int)MemberRole.Administrator) return true;
+        if (await database.Credentials.AsNoTracking().AnyAsync(c => c.Id == credentialId && c.OrganizationId == actor.OrganizationId && c.IsPublic))
+            return true;
         return await database.Assignments.AsNoTracking().AnyAsync(a =>
             a.OrganizationId == actor.OrganizationId && a.CredentialId == credentialId &&
             a.MemberId == actor.Id);
@@ -110,11 +115,16 @@ public sealed class OrganizationManagementService(
         var assigned = await database.Assignments.AsNoTracking().Where(a =>
             a.OrganizationId == actor.OrganizationId &&
             database.Credentials.Any(c => c.Id == a.CredentialId &&
-                c.OrganizationId == actor.OrganizationId && c.State == (int)CredentialState.Active))
+                c.OrganizationId == actor.OrganizationId && c.State == (int)CredentialState.Active && !c.IsPublic))
             .GroupBy(a => a.MemberId).Select(g => new { MemberId = g.Key, Count = g.Count() })
             .ToListAsync();
-        return members.Select(m => new VirtualVaultView(m.Id, m.Username,
-            assigned.FirstOrDefault(a => a.MemberId == m.Id)?.Count ?? 0)).ToArray();
+        var publicCount = await database.Credentials.AsNoTracking().CountAsync(c =>
+            c.OrganizationId == actor.OrganizationId && c.IsPublic && c.State == (int)CredentialState.Active);
+        var result = members.Select(m => new VirtualVaultView(m.Id, m.Username,
+            assigned.FirstOrDefault(a => a.MemberId == m.Id)?.Count ?? 0, false)).ToList();
+        if (publicCount > 0 || isAdmin)
+            result.Insert(0, new VirtualVaultView(Guid.Empty, "Company public vault", publicCount, true));
+        return result;
     }
 
     public async Task<EmployeeView> ChangeEmployeeStateAsync(Guid actorId, Guid targetId, MemberState state)
@@ -312,7 +322,29 @@ public sealed class OrganizationManagementService(
             a.CredentialId == credentialId).Select(a => a.MemberId).ToArrayAsync();
         return new CredentialView(credential.Id, credential.RelyingPartyId, credential.AccountLabel,
             (CredentialState)credential.State, credential.CreatorId, ids,
-            await database.ProtectedPasskeys.AnyAsync(k => k.Id == credential.Id && k.OrganizationId == actor.OrganizationId));
+            await database.ProtectedPasskeys.AnyAsync(k => k.Id == credential.Id && k.OrganizationId == actor.OrganizationId),
+            IsPublic: credential.IsPublic);
+    }
+
+    public async Task<CredentialView> SetCredentialVisibilityAsync(Guid actorId, Guid credentialId, bool isPublic)
+    {
+        var actor = await RequireAdministratorAsync(actorId);
+        var credential = await database.Credentials.SingleOrDefaultAsync(c => c.Id == credentialId &&
+            c.OrganizationId == actor.OrganizationId) ?? throw new KeyNotFoundException();
+        if (credential.State is (int)CredentialState.Deleted or (int)CredentialState.PendingDeletion)
+            throw new InvalidOperationException("Invalid transition.");
+        if (credential.IsPublic != isPublic)
+        {
+            credential.IsPublic = isPublic;
+            AddAudit(actor, credentialId, isPublic ? "credential.public" : "credential.private");
+            await database.SaveChangesAsync();
+        }
+        var ids = await database.Assignments.AsNoTracking().Where(a => a.OrganizationId == actor.OrganizationId &&
+            a.CredentialId == credentialId).Select(a => a.MemberId).ToArrayAsync();
+        return new CredentialView(credential.Id, credential.RelyingPartyId, credential.AccountLabel,
+            (CredentialState)credential.State, credential.CreatorId, ids,
+            await database.ProtectedPasskeys.AnyAsync(k => k.Id == credential.Id && k.OrganizationId == actor.OrganizationId),
+            IsPublic: credential.IsPublic);
     }
 
     public async Task<IReadOnlyList<AuditView>> ListAuditAsync(Guid actorId, int offset = 0, int limit = 100,

@@ -84,6 +84,9 @@ namespace Spre.Persistence.Migrations
                     b.Property<Guid>("CreatorId")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("IsPublic")
+                        .HasColumnType("INTEGER");
+
                     b.Property<long?>("DeletionRequestedAtUnixSeconds")
                         .HasColumnType("INTEGER");
 
@@ -207,6 +210,9 @@ namespace Spre.Persistence.Migrations
                     b.Property<bool>("Enrollment")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("WebAuthn")
+                        .HasColumnType("INTEGER");
+
                     b.Property<long>("ExpiresAtUnixSeconds")
                         .HasColumnType("INTEGER");
 
@@ -219,6 +225,9 @@ namespace Spre.Persistence.Migrations
                     b.Property<string>("TokenHash")
                         .IsRequired()
                         .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("WebAuthnOptionsJson")
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("Used")

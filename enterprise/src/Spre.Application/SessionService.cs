@@ -42,7 +42,8 @@ public sealed class SessionService(EnterpriseDbContext database, TimeProvider ti
         return true;
     }
 
-    public async Task<string> CreateAsync(Guid memberId, CancellationToken cancellationToken = default, bool mfaVerified = false)
+    public async Task<string> CreateAsync(Guid memberId, CancellationToken cancellationToken = default,
+        bool mfaVerified = false, Guid? deviceId = null)
     {
         var member = await database.Members.SingleOrDefaultAsync(m => m.Id == memberId, cancellationToken);
         if (member is null || member.State != (int)MemberState.Active || member.MustChangePassword ||
@@ -53,7 +54,7 @@ public sealed class SessionService(EnterpriseDbContext database, TimeProvider ti
         {
             Id = Guid.NewGuid(), OrganizationId = member.OrganizationId, MemberId = member.Id,
             TokenHash = Hash(token), ExpiresAtUnixSeconds = timeProvider.GetUtcNow().AddHours(8).ToUnixTimeSeconds(),
-            MfaVerified = mfaVerified
+            MfaVerified = mfaVerified, DeviceId = deviceId
         });
         await database.SaveChangesAsync(cancellationToken);
         return token;

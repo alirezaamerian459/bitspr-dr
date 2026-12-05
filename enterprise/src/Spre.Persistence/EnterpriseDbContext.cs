@@ -97,6 +97,7 @@ public sealed class EnterpriseDbContext(DbContextOptions<EnterpriseDbContext> op
             e.HasKey(x => x.Id);
             e.HasIndex(x => x.TokenHash).IsUnique();
             e.Property(x => x.TokenHash).HasMaxLength(64).IsRequired();
+            e.Property(x => x.WebAuthnOptionsJson).IsRequired(false);
             e.HasOne<MemberRow>().WithMany().HasForeignKey(x => new { x.OrganizationId, x.MemberId })
                 .HasPrincipalKey(x => new { x.OrganizationId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         });
@@ -183,6 +184,12 @@ public sealed class CredentialRow
     public required string RelyingPartyId { get; set; }
     public required string AccountLabel { get; set; }
     public int State { get; set; }
+    /// <summary>
+    /// Places this metadata record in the company public vault. This grants
+    /// active employees a metadata/authorization view; it never moves or
+    /// copies the native Bitwarden private key.
+    /// </summary>
+    public bool IsPublic { get; set; }
     public long? DeletionRequestedAtUnixSeconds { get; set; }
 }
 
@@ -238,6 +245,9 @@ public sealed class LoginChallengeRow
     public int Attempts { get; set; }
     public long ExpiresAtUnixSeconds { get; set; }
     public bool Used { get; set; }
+    /// <summary>True when this ticket is for a native WebAuthn login/enrollment rather than TOTP.</summary>
+    public bool WebAuthn { get; set; }
+    public string? WebAuthnOptionsJson { get; set; }
 }
 
 public sealed class RecoveryCodeRow

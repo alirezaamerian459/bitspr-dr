@@ -27,6 +27,34 @@ var plain = await plainSessions.CreateAsync(employeeId);
 const string origin = "https://company.example.test";
 var devices = new DeviceService(db, sessions, hasher, new DevicePolicy(origin), TimeProvider.System);
 var count = 0;
+var windowsHello = new WindowsHelloLoginService(db, devices, sessions, TimeProvider.System);
+using var windowsAuthenticator = new SyntheticAuthenticator();
+var helloEnrollment = await windowsHello.BeginAsync(ceoId);
+Check(helloEnrollment.Status == "webauthn_enrollment", "Windows Hello enrollment challenge is issued for a new administrator");
+var helloOptions = new DeviceOptions(Guid.Empty, helloEnrollment.PublicKey);
+await Expect<Fido2VerificationException>(() => windowsHello.CompleteAsync(helloEnrollment.Ticket,
+    windowsAuthenticator.Register(helloOptions, origin, verified: false), null), "Windows Hello enrollment requires user verification");
+var helloToken = await windowsHello.CompleteAsync(helloEnrollment.Ticket,
+    windowsAuthenticator.Register(helloOptions, origin), null);
+Check(helloToken is not null && await db.Devices.AnyAsync(d => d.MemberId == ceoId && d.State == 1),
+    "first administrator Windows Hello device is approved");
+var helloAssertion = await windowsHello.BeginAsync(ceoId);
+Check(helloAssertion.Status == "webauthn_required", "existing Windows Hello device requests an assertion");
+var helloSession = await windowsHello.CompleteAsync(helloAssertion.Ticket, null,
+    windowsAuthenticator.Assert(new DeviceOptions(Guid.Empty, helloAssertion.PublicKey), origin, ceoId));
+Check(helloSession is not null && await sessions.ResolveAsync(helloSession) is not null,
+    "Windows Hello assertion creates a verified session");
+using var exhaustedAuthenticator = new SyntheticAuthenticator();
+var exhaustedChallenge = await windowsHello.BeginAsync(outsiderId);
+var exhaustedOptions = new DeviceOptions(Guid.Empty, exhaustedChallenge.PublicKey);
+for (var attempt = 0; attempt < 5; attempt++)
+    await Expect<Fido2VerificationException>(() => windowsHello.CompleteAsync(exhaustedChallenge.Ticket,
+        exhaustedAuthenticator.Register(exhaustedOptions, origin, verified: false), null),
+        "failed Windows Hello attempts are rejected");
+var exhaustedResult = await windowsHello.CompleteAsync(exhaustedChallenge.Ticket,
+    exhaustedAuthenticator.Register(exhaustedOptions, origin), null);
+Check(exhaustedResult is null && !await db.Devices.AnyAsync(d => d.MemberId == outsiderId),
+    "Windows Hello ticket locks after five failed proofs");
 await Expect<UnauthorizedAccessException>(async () => { await devices.BeginRegistrationAsync(employeeId, plain, "Synthetic device", password); }, "MFA session required");
 await Expect<UnauthorizedAccessException>(async () => { await devices.BeginRegistrationAsync(employeeId, token, "Synthetic device", "wrong"); }, "password required");
 var options = await devices.BeginRegistrationAsync(employeeId, token, "Synthetic device", password);

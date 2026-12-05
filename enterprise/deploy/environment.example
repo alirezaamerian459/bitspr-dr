@@ -3,6 +3,11 @@ SPRE_RELEASE=development
 SPRE_PUBLIC_ORIGIN=https://vault.example.test:8443
 SPRE_PUBLISH_ADDRESS=127.0.0.1
 SPRE_SECRETS_DIRECTORY=/absolute/path/to/spre-secrets
+# Optional private directory containing reviewed employee-download artifacts.
+# The files are served read-only at /downloads/ over the configured HTTPS origin.
+SPRE_EXTENSION_DOWNLOAD_DIRECTORY=/absolute/path/to/spre-extension-downloads
+# Employee sign-in uses native Windows Hello (no six-digit TOTP prompt).
+SPRE_LOGIN_METHOD=windows-hello
 # Optional automated audit deletion. Empty/0 keeps audit history indefinitely; enabled values
 # must be 30-3650 days. Off-host audit retention and tamper-evident storage remain separate.
 SPRE_AUDIT_RETENTION_DAYS=0

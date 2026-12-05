@@ -63,6 +63,11 @@ process.StartInfo.ArgumentList.Add(api);
 process.StartInfo.Environment["SPRE_DEV_DB_PATH"] = Path.Combine(directory, "http.db");
 process.StartInfo.Environment["SPRE_DEV_ADMIN_PASSWORD"] = password;
 process.StartInfo.Environment["SPRE_REQUIRE_MFA"] = "true";
+// This suite exercises the legacy TOTP compatibility path. HTTPS staging defaults
+// to password plus Windows Hello; the explicit override keeps the synthetic API
+// regression deterministic without enabling TOTP for employees.
+process.StartInfo.Environment["SPRE_LOGIN_METHOD"] = "totp";
+process.StartInfo.Environment["SPRE_ALLOW_LEGACY_TOTP_TEST"] = "true";
 process.StartInfo.Environment["SPRE_ACCESS_MODE"] = https ? "staging" : "loopback";
 if (https)
 {
@@ -101,6 +106,8 @@ if (container)
         "--tmpfs", "/tmp:rw,size=64m,mode=1777", "--publish", $"127.0.0.1:{port}:8443",
         "--mount", $"type=bind,source={secrets},target=/run/secrets,readonly",
         "--env", $"SPRE_PUBLIC_ORIGIN=https://127.0.0.1:{port}",
+        "--env", "SPRE_LOGIN_METHOD=totp",
+        "--env", "SPRE_ALLOW_LEGACY_TOTP_TEST=true",
         "--env", "SPRE_ENABLE_MANAGED_CREDENTIALS=true",
         "--env", "SPRE_TLS_CERT_PATH=/run/secrets/tls.pfx", "--env", "SPRE_TLS_CERT_PASSWORD_FILE=/run/secrets/tls-password",
         "--env", "SPRE_PROTECTION_CERT_PATH=/run/secrets/protection.pfx", "--env", "SPRE_PROTECTION_CERT_PASSWORD_FILE=/run/secrets/protection-password",
@@ -109,11 +116,19 @@ if (container)
         process.StartInfo.ArgumentList.Add(argument);
 }
 using var handler = new HttpClientHandler();
-if (https) handler.ServerCertificateCustomValidationCallback = (_, certificate, _, errors) =>
-    certificate is not null && certificate.GetCertHashString(HashAlgorithmName.SHA256) == fingerprint &&
-    (errors & SslPolicyErrors.RemoteCertificateNameMismatch) == 0;
+using var readinessHandler = new HttpClientHandler();
+Func<HttpRequestMessage, X509Certificate2?, X509Chain?, SslPolicyErrors, bool> validateCertificate = (_, certificate, _, errors) =>
+{
+    return certificate is not null && certificate.GetCertHashString(HashAlgorithmName.SHA256) == fingerprint &&
+        (errors & SslPolicyErrors.RemoteCertificateNameMismatch) == 0;
+};
+if (https)
+{
+    handler.ServerCertificateCustomValidationCallback = validateCertificate;
+    readinessHandler.ServerCertificateCustomValidationCallback = validateCertificate;
+}
 using var client = new HttpClient(handler) { BaseAddress = new Uri($"{(https ? "https" : "http")}://127.0.0.1:{port}"), Timeout = TimeSpan.FromSeconds(5) };
-using var readinessClient = new HttpClient(handler) { BaseAddress = client.BaseAddress, Timeout = TimeSpan.FromMilliseconds(750) };
+using var readinessClient = new HttpClient(readinessHandler) { BaseAddress = client.BaseAddress, Timeout = TimeSpan.FromMilliseconds(750) };
 var checks = 0;
 process.Start();
 var stdout = process.StandardOutput.ReadToEndAsync();
@@ -123,11 +138,21 @@ const string privateSearchMarker = "synthetic-private-search-marker";
 try
 {
     var ready = false;
-    for (var attempt = 0; attempt < (container ? 600 : 100); attempt++)
+    // HTTPS startup applies the complete migration chain before binding is usable;
+    // allow a cold Windows SDK/container start up to 30 seconds without changing
+    // the request timeout used by the actual checks.
+    for (var attempt = 0; attempt < (container ? 600 : https ? 300 : 100); attempt++)
     {
         if (process.HasExited) throw new Exception("API startup failed. No account material logged by test.");
-        try { using var health = await readinessClient.GetAsync("/health"); ready = health.IsSuccessStatusCode; }
-        catch (HttpRequestException) { }
+        try
+        {
+            using var health = await readinessClient.GetAsync("/health");
+            ready = health.IsSuccessStatusCode;
+            if (!ready && attempt == (container ? 599 : https ? 299 : 99))
+                Console.Error.WriteLine($"Readiness returned {(int)health.StatusCode}.");
+        }
+        catch (HttpRequestException)
+        { }
         catch (OperationCanceledException) { }
         if (ready) break;
         await Task.Delay(100);

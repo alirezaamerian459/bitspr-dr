@@ -1,8 +1,8 @@
 "use strict";
 
 const root = document.getElementById("app");
-const state = { token: null, me: null, page: "overview", employees: [], credentials: [], vaults: [], sessions: [], devices: [], devicesAvailable: false, permissions: [], rules: [], managedEnabled: false, audit: [], auditOffset: 0, auditAction: "", auditActorId: "", auditFrom: "", auditTo: "", message: null, firstPasswordChange: false, busy: false, mfaTicket: null, enrollment: null, recoveryCodes: [] };
-Object.assign(state, { credentialOffset: 0, credentialSearch: "", credentialAssignee: null, summary: null });
+const state = { token: null, me: null, page: "overview", employees: [], credentials: [], vaults: [], sessions: [], devices: [], devicesAvailable: false, permissions: [], rules: [], managedEnabled: false, audit: [], auditOffset: 0, auditAction: "", auditActorId: "", auditFrom: "", auditTo: "", message: null, firstPasswordChange: false, busy: false, mfaTicket: null, enrollment: null, windowsHelloTicket: null, windowsHelloOptions: null, windowsHelloEnrollment: false, recoveryCodes: [] };
+Object.assign(state, { credentialOffset: 0, credentialSearch: "", credentialAssignee: null, credentialPublicOnly: false, summary: null });
 
 function clearSession() {
   for (const controller of portalRequests.values()) controller.abort();
@@ -11,10 +11,11 @@ function clearSession() {
   state.token = null; state.me = null; state.page = "overview";
   state.employees = []; state.credentials = []; state.vaults = []; state.sessions = []; state.audit = [];
   state.devices = []; state.devicesAvailable = false;
-  state.mfaTicket = null; state.enrollment = null; state.recoveryCodes = [];
+  state.mfaTicket = null; state.enrollment = null; state.windowsHelloTicket = null;
+  state.windowsHelloOptions = null; state.windowsHelloEnrollment = false; state.recoveryCodes = [];
   state.permissions = []; state.rules = []; state.managedEnabled = false;
   state.auditOffset = 0; state.auditAction = ""; state.auditActorId = ""; state.auditFrom = ""; state.auditTo = "";
-  state.credentialOffset = 0; state.credentialSearch = ""; state.credentialAssignee = null; state.summary = null;
+  state.credentialOffset = 0; state.credentialSearch = ""; state.credentialAssignee = null; state.credentialPublicOnly = false; state.summary = null;
 }
 function element(tag, attributes = {}, ...children) {
   const node = document.createElement(tag);
@@ -80,6 +81,8 @@ async function api(path, method = "GET", body, signal) {
     messages.credential_not_authorized = "This company passkey is no longer assigned or enabled.";
     messages.operation_expired = "The company approval expired. Start the passkey operation again.";
     messages.invalid_verification = "Verification failed. Use your current password and a fresh code, or wait five minutes after repeated failures.";
+    messages.invalid_windows_hello = "Windows Hello verification was rejected. Restart sign-in and try again.";
+    messages.windows_hello_unavailable = "Windows Hello is not available on this server. Contact the administrator.";
     throw new Error(messages[detail.error] || (response.status === 403 ? "You do not have permission." :
       response.status === 401 && path.startsWith("/mfa/") ? "Verification failed. Wait for a new code or restart sign-in." :
       response.status === 404 ? "Record not found." : `Request failed (${response.status}).`));
@@ -99,7 +102,7 @@ async function task(work, success) {
 }
 async function refresh() {
   if (!state.me) return;
-  state.credentials = await api(`/credentials?offset=${state.credentialOffset}&limit=50&search=${encodeURIComponent(state.credentialSearch)}${state.credentialAssignee ? `&assigneeId=${encodeURIComponent(state.credentialAssignee)}` : ""}`);
+  state.credentials = await api(`/credentials?offset=${state.credentialOffset}&limit=50&search=${encodeURIComponent(state.credentialSearch)}${state.credentialAssignee ? `&assigneeId=${encodeURIComponent(state.credentialAssignee)}` : ""}${state.credentialPublicOnly ? "&publicOnly=true" : ""}`);
   state.summary = await api("/credentials/summary");
   state.vaults = await api("/vaults");
   state.sessions = await api("/me/sessions");
@@ -180,6 +183,10 @@ function renderAuth(change = state.firstPasswordChange) {
               state.mfaTicket = result.ticket;
               state.enrollment = result.status === "mfa_enrollment" ?
                 await api("/mfa/enrollment", "POST", { ticket: result.ticket }) : null;
+            } else if (result.status === "webauthn_required" || result.status === "webauthn_enrollment") {
+              state.windowsHelloTicket = result.ticket;
+              state.windowsHelloOptions = result.publicKey;
+              state.windowsHelloEnrollment = result.status === "webauthn_enrollment";
             } else await finishLogin(result);
           }, "Continue sign-in.");
         }
@@ -188,7 +195,7 @@ function renderAuth(change = state.firstPasswordChange) {
       element("button", { type: "submit", class: "btn primary" }, change ? "Change password" : "Sign in")),
       element("hr", { class: "divider" }),
       button(change ? "Back to sign in" : "First sign in with a temporary password", () => renderAuth(!change)),
-      text("p", "Sign in to your company vault. Managed passkeys require an approved authenticator and a connected company extension.", "hint")))));
+      text("p", "Employees sign in with their password and Windows Hello. No six-digit authenticator code is required.", "hint")))));
 }
 
 const navigation = [["overview", "Overview"], ["employees", "Employees"],
@@ -196,7 +203,7 @@ const navigation = [["overview", "Overview"], ["employees", "Employees"],
 function navigationList() {
   const items = navigation.filter(([page]) => state.me.role === 1 || page !== "employees");
   return element("nav", { "aria-label": "Main navigation" }, ...items.map(item =>
-    button(item[1], () => { state.page = item[0]; state.message = null; render(); },
+    button(item[1], () => { state.page = item[0]; state.message = null; if (item[0] === "credentials") { state.credentialAssignee = null; state.credentialPublicOnly = false; state.credentialOffset = 0; } render(); },
       `nav${state.page === item[0] ? " active" : ""}`)));
 }
 function pageHead(title, description, action) {
@@ -219,9 +226,39 @@ function renderShell() {
 }
 async function finishLogin(result) {
   state.token = result.accessToken;
-  state.mfaTicket = null; state.enrollment = null;
+  state.mfaTicket = null; state.enrollment = null; state.windowsHelloTicket = null;
+  state.windowsHelloOptions = null; state.windowsHelloEnrollment = false;
   state.recoveryCodes = result.recoveryCodes || [];
   state.me = await api("/me"); await refresh();
+}
+async function completeWindowsHello() {
+  if (!state.windowsHelloTicket || !state.windowsHelloOptions) throw new Error("Restart sign-in to continue.");
+  if (!navigator.credentials || (state.windowsHelloEnrollment ? !navigator.credentials.create : !navigator.credentials.get))
+    throw new Error("This browser does not support Windows Hello passkeys.");
+  const options = browserOptions(state.windowsHelloOptions);
+  const credential = state.windowsHelloEnrollment
+    ? await navigator.credentials.create({ publicKey: options })
+    : await navigator.credentials.get({ publicKey: options });
+  if (!credential) throw new Error("Windows Hello verification cancelled.");
+  const result = await api("/login/windows-hello", "POST", {
+    ticket: state.windowsHelloTicket,
+    registration: state.windowsHelloEnrollment ? serializeCredential(credential) : null,
+    assertion: state.windowsHelloEnrollment ? null : serializeCredential(credential)
+  });
+  await finishLogin(result);
+}
+function renderWindowsHello() {
+  const enrolling = state.windowsHelloEnrollment;
+  root.replaceChildren(element("div", { class: "auth-shell" }, header(true),
+    element("main", { class: "auth-main" }, element("div", { class: "auth-card" },
+      text("h1", enrolling ? "Set up Windows Hello" : "Verify with Windows Hello"), feedback(),
+      text("p", enrolling
+        ? "Use your Windows PIN, fingerprint, or face to protect this company account. The first employee device may require administrator approval."
+        : "Use Windows Hello to verify this sign-in. Your Windows profile must contain the passkey registered for this account.", "muted"),
+      button(enrolling ? "Register Windows Hello" : "Continue with Windows Hello",
+        () => task(completeWindowsHello, enrolling ? "Windows Hello registered. Signed in." : "Signed in with Windows Hello."), "btn primary"),
+      text("p", "No six-digit authenticator code is required. If Windows Hello is unavailable, restart sign-in or contact your administrator.", "hint"),
+      button("Restart sign-in", () => { clearSession(); state.message = null; render(); })))));
 }
 function renderMfa() {
   const enrolling = state.enrollment !== null;
@@ -257,6 +294,7 @@ function renderRecoveryCodes() {
 function render() {
   if (state.recoveryCodes.length) renderRecoveryCodes();
   else if (state.me) renderShell();
+  else if (state.windowsHelloTicket) renderWindowsHello();
   else if (state.mfaTicket) renderMfa();
   else renderAuth();
 }
@@ -300,10 +338,10 @@ function employeesPage() {
       `${employee.username} will lose access. Their organization passkey records remain.`, async currentPassword => {
         await api(`/employees/${employee.id}/state`, "PATCH", { state: "Removed", currentPassword }); await refresh();
       }, "Employee removed."), "btn small danger"));
-    if (employee.state === 2 && employee.role !== 1) actions.append(button("Reset MFA", () => confirmAction("Reset employee MFA",
-      `${employee.username}: verify their identity first. This removes their authenticator setup and recovery codes and revokes enrolled devices. Reactivation requires new MFA enrollment.`,
+    if (employee.state === 2 && employee.role !== 1) actions.append(button("Reset Windows Hello", () => confirmAction("Reset employee Windows Hello",
+      `${employee.username}: verify their identity first. This revokes enrolled Windows Hello devices and active sessions. Reactivation requires new Windows Hello enrollment.`,
       async currentPassword => { await api(`/employees/${employee.id}/reset-mfa`, "POST", { currentPassword }); await refresh(); },
-      "MFA reset. Employee remains suspended."), "btn small danger"));
+      "Windows Hello reset. Employee remains suspended."), "btn small danger"));
     body.append(element("tr", {}, text("td", employee.username), text("td", employee.role === 1 ? "Administrator" : "Employee"),
       element("td", {}, pill(["Invited", "Active", "Suspended", "Removed"][employee.state])), element("td", {}, actions)));
   }
@@ -325,6 +363,7 @@ function credentialsPage() {
   next.disabled = state.credentials.length < 50 || state.credentialOffset >= 1000000;
   const list = state.credentials.map(credential => element("section", { class: "card slim credential" },
     element("div", {}, text("strong", credential.accountLabel), text("small", credential.relyingPartyId),
+      credential.isPublic ? text("small", "Company public vault · visible to all active employees") : null,
       text("small", credential.hasProtectedKey ?
         (credential.state === 0 ? "Protected central key · provider registration pending verification" :
           "Protected central key · website registration unverified") :
@@ -336,6 +375,7 @@ function credentialsPage() {
       credential.state === 1 && credential.assignedMemberIds.length ?
         button("Transfer", () => transferModal(credential), "btn small") : null,
       credential.state === 1 ? button("Disable", () => changeCredentialState(credential, "Disabled"), "btn small danger") : null,
+      credential.state === 1 ? button(credential.isPublic ? "Remove from public vault" : "Put in public vault", () => changeCredentialVisibility(credential), "btn small") : null,
       [2, 3].includes(credential.state) ? button("Enable", () => changeCredentialState(credential, "Active"), "btn small") : null,
       [2, 3].includes(credential.state) ? button("Request deletion", () => deletionDialog(credential, "request"), "btn small danger") : null,
       credential.state === 4 ? button("Cancel deletion", () => confirmAction(credential.hasProtectedKey ? "Cancel local deletion" : "Cancel ownership-record deletion", "The record will remain disabled until explicitly enabled.",
@@ -344,18 +384,18 @@ function credentialsPage() {
       credential.state === 1 ? button("Quarantine", () => changeCredentialState(credential, "Quarantined"), "btn small") : null) : null));
   return element("div", {}, pageHead("Passkeys", "Company passkey records and assignments."),
     element("div", { class: "toolbar" }, searchForm, element("div", { class: "actions" }, previous, next)),
-    state.credentialAssignee ? element("div", { class: "notice" }, "Showing one employee's vault. ", button("Show all permitted records", () => {
-      state.credentialAssignee = null; state.credentialOffset = 0; task(refresh, "Passkeys refreshed.");
+    state.credentialAssignee || state.credentialPublicOnly ? element("div", { class: "notice" }, state.credentialPublicOnly ? "Showing the company public vault. " : "Showing one employee's vault. ", button("Show all permitted records", () => {
+      state.credentialAssignee = null; state.credentialPublicOnly = false; state.credentialOffset = 0; task(refresh, "Passkeys refreshed.");
     }, "btn small")) : null,
     element("div", { class: "notice" }, "Native Bitwarden records keep signing keys in Bitwarden's encrypted vault; SPR stores ownership metadata and applies company access checks. Experimental central keys require a separate approved-authenticator operation and provider compatibility review."),
     ...list, list.length ? null : element("section", { class: "card empty" }, "No company passkeys are connected yet."));
 }
 function vaultsPage() {
   const cards = state.vaults.map(vault => element("section", { class: "card" },
-    text("h2", vault.memberId === state.me.id ? "My vault" : vault.name),
-    text("p", `${vault.activeCredentialCount} assigned active passkey records`, "muted"),
+    text("h2", vault.isPublic ? "Company public vault" : (vault.memberId === state.me.id ? "My vault" : vault.name)),
+    text("p", `${vault.activeCredentialCount} ${vault.isPublic ? "shared" : "assigned"} active passkey records`, "muted"),
     button("View assigned passkeys", () => {
-      state.credentialAssignee = vault.memberId; state.credentialOffset = 0; state.credentialSearch = ""; state.page = "credentials";
+      state.credentialAssignee = vault.isPublic ? null : vault.memberId; state.credentialPublicOnly = vault.isPublic; state.credentialOffset = 0; state.credentialSearch = ""; state.page = "credentials";
       task(refresh, "Vault opened.");
     })));
   return element("div", {}, pageHead("Vaults", "Passkey assignments visible to your account."),
@@ -414,8 +454,7 @@ function accountPage() {
   form.querySelector('[name="newPassword"]').removeAttribute("required");
   return element("div", {}, pageHead("My account", "Update your username or password."),
     element("section", { class: "card" }, text("h2", "Sign-in details"),
-      text("p", "Changing either value ends your active sessions.", "muted"), form,
-      button("Generate new recovery codes", regenerateRecoveryCodes)),
+      text("p", "Changing either value ends your active sessions. Employees use Windows Hello instead of six-digit codes.", "muted"), form),
     element("section", { class: "card" }, text("h2", "Active sessions"),
       text("p", "Ending a session signs it out of the company vault. Website sessions are separate.", "muted"),
       button("Refresh sessions", () => task(refresh, "Sessions refreshed.")),
@@ -614,6 +653,15 @@ function changeCredentialState(credential, newState, providerVerified = false) {
   confirmAction(`${newState} passkey record`, description,
     async currentPassword => { await api(`/credentials/${credential.id}/state`, "PATCH", { state: newState, currentPassword }); await refresh(); },
     "Credential state updated.");
+}
+function changeCredentialVisibility(credential) {
+  const next = !credential.isPublic;
+  const description = next ?
+    `${credential.accountLabel} will appear in the company public vault for every active employee. This shares metadata and authorization only; each employee still needs a native Bitwarden credential for the account.` :
+    `${credential.accountLabel} will leave the company public vault and return to explicit employee assignments. Existing provider credentials are unchanged.`;
+  confirmAction(next ? "Add to public vault" : "Remove from public vault", description,
+    async currentPassword => { await api(`/credentials/${credential.id}/visibility`, "PATCH", { isPublic: next, currentPassword }); await refresh(); },
+    next ? "Credential added to public vault." : "Credential removed from public vault.");
 }
 function deletionDialog(credential, action) {
   const acknowledgment = element("input", { type: "checkbox", required: "" });

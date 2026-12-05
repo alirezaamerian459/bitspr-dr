@@ -32,7 +32,7 @@ Use this checklist for private staging and each future release candidate. Mark a
 
 ## Employee controls
 
-- [ ] Employee temporary password is changed and MFA is enrolled.
+- [ ] Employee temporary password is changed and Windows Hello is enrolled.
 - [ ] Employee device is enrolled and approved by the CEO.
 - [ ] Assignment removal blocks a fresh operation.
 - [ ] Assignment restoration permits a fresh operation.

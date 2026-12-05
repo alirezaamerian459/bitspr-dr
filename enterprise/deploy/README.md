@@ -30,7 +30,7 @@ docker compose --env-file staging.env exec spre dotnet Spre.Api.dll --health-che
 
 These commands are for the selected host; they were not run against a remote machine. Named database/key-ring volumes survive ordinary container replacement. The service runs without root, with read-only root storage, dropped capabilities, bounded temporary storage, restart policy, rotating container logs and a certificate-pinned local health probe. Validate `/health` externally using normal TLS verification. A healthy probe checks database connectivity; it does not prove provider compatibility or key recoverability. Monitor health, disk/volume growth, certificate expiry, denied requests and backup success externally; alert delivery is an operator responsibility.
 
-Log in through the configured trusted origin, enroll TOTP and save the one-use recovery codes privately. New employees must finish their temporary-password change and MFA. [User guide](../../docs/enterprise/USER_GUIDE.md).
+Log in through the configured trusted origin and complete Windows Hello enrollment with the Windows profile that will use the company vault. New employees must finish their temporary-password change and Windows Hello enrollment; the CEO approves each pending device. HTTPS staging does not present a six-digit TOTP prompt. [User guide](../../docs/enterprise/USER_GUIDE.md).
 
 ## Connect the development extension
 
@@ -61,6 +61,36 @@ Enroll a native company authenticator, obtain administrator approval and verify 
 
 The server-side signer is not enabled by the command above. It requires the separate explicit `SPRE_ENABLE_CENTRAL_AUTHENTICATOR=true` environment setting on an isolated staging host and must remain off for normal Microsoft/PSN testing.
 
+### Linken Sphere package
+
+The Linken Sphere package uses the same reviewed Manifest V3 build and stable extension identity; it is not a second authenticator or resolver. After the standard build, create a separately named package:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\enterprise\deploy\Package-LinkenSphere.ps1
+```
+
+The script creates `.local\extension-release\spr-linken-sphere.zip` and sidecars. Import the ZIP through Linken Sphere's desktop-session **Manage extensions** flow. Test only in an isolated, authorized session. Disable Linken Sphere extension-data cloud synchronization until storage isolation is independently reviewed. The package has not been claimed compatible until an actual Linken Sphere session passes the browser and WebAuthn matrix.
+
+## Private employee download package
+
+Build the reviewed extension once on the administrator/release PC; employees do not need Node.js or the Bitwarden source checkout. The packaging script creates a stable public extension key in the package and keeps the corresponding private identity under `.local\extension-identity` (ignored by Git). Back up that private identity securely; do not distribute or commit it. Every package rebuilt with that identity has the same extension ID:
+
+```powershell
+Set-Location C:\Users\<administrator>\Desktop\passkey
+npm.cmd run build:chrome --workspace @bitwarden/browser
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\enterprise\deploy\Package-Extension.ps1
+```
+
+The script creates `.local\extension-release\spr-bitwarden-extension.zip`, a SHA-256 sidecar and an `.id` sidecar. Use the reported stable ID when generating the managed policy; do not reuse an ID from a path-based unpacked build. Copy the ZIP and both sidecars to the private Ubuntu host directory configured by `SPRE_EXTENSION_DOWNLOAD_DIRECTORY`, for example:
+
+```powershell
+scp .local\extension-release\spr-bitwarden-extension.zip thunder@<private-host>:/home/thunder/spre-enterprise/extension-downloads/
+scp .local\extension-release\spr-bitwarden-extension.zip.sha256 thunder@<private-host>:/home/thunder/spre-enterprise/extension-downloads/
+scp .local\extension-release\spr-bitwarden-extension.zip.id thunder@<private-host>:/home/thunder/spre-enterprise/extension-downloads/
+```
+
+After the directory is mounted by Compose, employees download `https://<company-host>:8443/downloads/spr-bitwarden-extension.zip` over the private LAN/VPN, verify the displayed SHA-256 against the sidecar, extract it, and use **chrome://extensions → Developer mode → Load unpacked** to select the extracted folder. This is the reviewed staging workflow; it is not a signed store or forced-install package. Keep the download directory non-secret and read-only to the container, and do not expose the endpoint publicly.
+
 ## Back up all custody assets
 
 A database-only backup cannot recover protected credentials. Use `bundle-backup` to include consistent SQLite data, certificate-protected key ring and its protection PFX/password inside authenticated encryption. Provision `backup-passphrase` (at least 20 characters) in the protected secrets directory, and store an independent recovery copy separately. Prepare a restricted external backup directory writable by UID 1654; put a customized `manifest.json` there using `recovery-manifest.example.json`. Its origin must match the installation. Never place secrets or backups in the image context.
@@ -87,10 +117,10 @@ Keep the authoritative service offline during a real recovery. Rehearse first on
 docker compose --env-file staging.env -f compose.yaml -f compose.maintenance.yaml run --rm --no-deps --entrypoint dotnet -e SPRE_BACKUP_PASSPHRASE_FILE=/run/secrets/backup-passphrase spre /backup/Spre.Backup.dll bundle-restore /backups/new-backup.sprebundle /backups/new-restore <existing-admin-guid> /run/secrets/recovery-temporary-password
 ```
 
-The restored directory contains `database.db`, `keys/`, `protection.pfx`, `protection-password` and `recovery.json`. Before starting an isolated recovered service, point explicit database, key-ring and protection settings to these assets and provision valid TLS separately. The designated administrator must change the temporary password and enroll MFA again. Other employees are suspended; all devices, sessions, recovery codes and pending operations are invalidated. Reconcile post-backup removals, revocations, assignments, RP rules and deleted credentials before any reactivation. Re-enroll/approve devices. Provider sessions require provider-supported termination independently. Never run two writable authoritative copies with the same key inventory.
+The restored directory contains `database.db`, `keys/`, `protection.pfx`, `protection-password` and `recovery.json`. Before starting an isolated recovered service, point explicit database, key-ring and protection settings to these assets and provision valid TLS separately. The designated administrator must change the temporary password and enroll Windows Hello again. Other employees are suspended; all devices, sessions, pending login challenges and pending operations are invalidated. Reconcile post-backup removals, revocations, assignments, RP rules and deleted credentials before any reactivation. Re-enroll/approve devices. Provider sessions require provider-supported termination independently. Never run two writable authoritative copies with the same key inventory.
 
 ## Upgrade and rollback
 
 Back up and verify recovery before an upgrade. Record the old image ID and migration IDs. Stop the old writer, apply the new reviewed image and let EF apply pending migrations, then check health, MFA and authorized synthetic workflows before reopening access. Old `EnsureCreated` databases require one explicit `SPRE_ADOPT_LEGACY_SCHEMA=true` start; adoption refuses any schema that differs from the initial migration. Remove that setting afterward.
 
-Code-only rollback is permitted only after verifying schema compatibility. Otherwise restore the complete pre-upgrade custody bundle into a new isolated location and reconcile access changes before switching authority. No production downgrade or remote rollback rehearsal has been completed. Do not delete volumes, key-ring files or wrapping certificates as an upgrade shortcut. Recovery and certificate rotation remain privileged operator workflows.
+Code-only rollback is permitted only after verifying schema compatibility. Otherwise restore the complete pre-upgrade custody bundle into a new isolated location and reconcile access changes before switching authority. No production downgrade or remote rollback rehearsal has been completed. Do not delete volumes, key-ring files or wrapping certificates as an upgrade shortcut. Recovery and certificate rotation remain privileged operator workflows. Verify Windows Hello login and device approval after every rollback.

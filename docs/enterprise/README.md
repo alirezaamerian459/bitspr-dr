@@ -1,6 +1,6 @@
 # Smart Passkey Resolver Enterprise
 
-Current (2026-11-27): implementation is authorized and includes real development central key generation/signing, MFA, approved authenticator checks, recovery and a tested local Linux container. [Current evidence](../../reports/enterprise-completion-run-2026-11-27.md), [installation](../../enterprise/deploy/README.md), [user guide](USER_GUIDE.md), [API](DATA_AND_API.md), [ADR-014](../decisions/ADR-014-managed-authenticator-boundary.md). Production readiness is open; managed mode is disabled by default. The paragraphs below are superseded historical planning context, including their former implementation-only approval restrictions.
+Current (2026-12-01): implementation is authorized and includes native Windows Hello login for HTTPS staging, approved authenticator checks, recovery and the tested local management service. [Current evidence](../../reports/WINDOWS_HELLO_LOGIN_IMPLEMENTATION_2026-12-01.md), [installation](../../enterprise/deploy/README.md), [user guide](USER_GUIDE.md), [API](DATA_AND_API.md), [ADR-014](../decisions/ADR-014-managed-authenticator-boundary.md) and [ADR-015](../decisions/ADR-015-windows-hello-employee-login.md). Production readiness is open; managed mode is disabled by default. The paragraphs below are superseded historical planning context, including their former implementation-only approval restrictions.
 
 ## Historical planning context
 

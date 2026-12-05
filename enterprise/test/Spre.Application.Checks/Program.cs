@@ -129,6 +129,18 @@ await management.ReplaceAssignmentsAsync(ceoId, credentialId, [secondMemberId], 
 Check(await management.CanUseCredentialAsync(member.Id, credentialId), "assigned employee can use active credential");
 Check((await management.ListCredentialsAsync(member.Id)).Single().Id == credentialId,
     "employee sees assigned active credential metadata");
+await management.SetCredentialVisibilityAsync(ceoId, credentialId, true);
+Check(await management.CanUseCredentialAsync(member.Id, credentialId) &&
+    await management.CanUseCredentialAsync(secondMemberId, credentialId),
+    "public vault metadata authorizes every active employee");
+Check((await management.ListCredentialsAsync(secondMemberId, publicOnly: true)).Single(c => c.Id == credentialId).IsPublic,
+    "public vault metadata is visible to another employee");
+Check((await management.ListVirtualVaultsAsync(secondMemberId)).Single(v => v.IsPublic).ActiveCredentialCount == 1,
+    "employee sees the company public vault");
+await management.SetCredentialVisibilityAsync(ceoId, credentialId, false);
+Check(await management.CanUseCredentialAsync(member.Id, credentialId) &&
+    !await management.CanUseCredentialAsync(secondMemberId, credentialId),
+    "removing public visibility restores explicit assignment enforcement");
 await management.SetCredentialStateAsync(ceoId, credentialId, CredentialState.Disabled);
 Check(!await management.CanUseCredentialAsync(member.Id, credentialId), "disabled credential cannot be used");
 Check((await management.ListCredentialsAsync(member.Id)).Count == 0,
@@ -209,7 +221,7 @@ db.Audit.Add(new AuditRow { Id = oldAuditId, OrganizationId = orgId, ActorId = c
 await db.SaveChangesAsync();
 Check(await AuditRetentionHostedService.PurgeBatchAsync(db, DateTimeOffset.UtcNow, 30) == 1 &&
     !await db.Audit.AnyAsync(a => a.Id == oldAuditId), "opt-in audit retention purges only expired rows");
-Console.WriteLine("SPRE application checks passed (57 assertions).");
+Console.WriteLine("SPRE application checks passed (63 assertions).");
 
 static void Check(bool condition, string name)
 {

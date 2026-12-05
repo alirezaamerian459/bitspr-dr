@@ -168,8 +168,10 @@ public sealed class MfaService(EnterpriseDbContext database, SessionService sess
         if (string.IsNullOrWhiteSpace(ticket) || ticket.Length > 128) throw new UnauthorizedAccessException();
         var hash = Hash(ticket);
         var now = clock.GetUtcNow().ToUnixTimeSeconds();
+        // WebAuthn login tickets are handled only by WindowsHelloLoginService. Keeping
+        // them out of this protocol prevents a ticket from being replayed as an MFA code.
         var challenge = await database.LoginChallenges.SingleOrDefaultAsync(c => c.TokenHash == hash &&
-            !c.Used && c.Attempts < 5 && c.ExpiresAtUnixSeconds > now) ?? throw new UnauthorizedAccessException();
+            !c.WebAuthn && !c.Used && c.Attempts < 5 && c.ExpiresAtUnixSeconds > now) ?? throw new UnauthorizedAccessException();
         if (!await database.Members.AnyAsync(m => m.Id == challenge.MemberId && m.OrganizationId == challenge.OrganizationId &&
             m.State == (int)MemberState.Active && !m.MustChangePassword)) throw new UnauthorizedAccessException();
         return challenge;

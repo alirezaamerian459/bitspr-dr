@@ -10,7 +10,7 @@ using (var connection = new SqliteConnection("Data Source=:memory:"))
     connection.Open();
     using var database = Context(connection);
     await EnterpriseDatabase.InitializeAsync(database);
-    Check((await database.Database.GetAppliedMigrationsAsync()).Count() == 7, "fresh schema applies all migrations");
+    Check((await database.Database.GetAppliedMigrationsAsync()).Count() == 9, "fresh schema applies all migrations");
     await EnterpriseDatabase.InitializeAsync(database);
     Check((await database.Database.GetPendingMigrationsAsync()).Count() == 0, "initialization is repeatable");
 }
@@ -28,7 +28,7 @@ using (var connection = new SqliteConnection("Data Source=:memory:"))
     await database.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO Audit (Id,OrganizationId,ActorId,TargetId,Action,Result,OccurredAtUtc) VALUES ({auditId},{id},{Guid.Empty},{id},{"synthetic.legacy"},{"success"},{auditTime});");
     await Denied(() => EnterpriseDatabase.InitializeAsync(database), "legacy adoption must be explicit");
     await EnterpriseDatabase.InitializeAsync(database, adoptLegacySchema: true);
-    Check((await database.Database.GetAppliedMigrationsAsync()).Count() == 7 &&
+    Check((await database.Database.GetAppliedMigrationsAsync()).Count() == 9 &&
         await database.Organizations.AnyAsync(o => o.Id == id), "legacy adoption preserves rows and upgrades schema");
     Check((await database.Audit.AsNoTracking().SingleAsync(a => a.Id == auditId)).OccurredAtUtc.ToUnixTimeMilliseconds() == auditTime.ToUnixTimeMilliseconds(),
         "legacy audit timestamp and offset preserved to milliseconds");

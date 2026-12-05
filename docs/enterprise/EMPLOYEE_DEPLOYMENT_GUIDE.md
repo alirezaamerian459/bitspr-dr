@@ -14,7 +14,7 @@ Company mode fails closed when the approved device session, employee permission,
 2. Keep the endpoint private-LAN/VPN only and verify the browser-trusted HTTPS certificate.
 3. Create the employee in the CEO dashboard with a temporary password.
 4. Give the temporary password through an approved private channel. Never place it in source code, tickets or chat.
-5. Require the employee to change the temporary password and enroll MFA.
+5. Require the employee to change the temporary password and enroll Windows Hello. Do not issue or display a TOTP secret for HTTPS staging.
 6. Have the employee enroll a native company authenticator. Approve it only after verifying user presence/verification and the non-syncable device policy.
 7. Have the employee connect the extension from **My account** and keep the company tab open for approvals.
 8. Add only the exact provider RP ID and HTTPS origin required by the authorized account.
@@ -24,9 +24,9 @@ Company mode fails closed when the approved device session, employee permission,
 ## Employee onboarding
 
 1. Use the approved staging Chrome profile and no duplicate Bitwarden extension.
-2. Load the signed/approved package when distribution is authorized; until then, use the reviewed unpacked staging build only.
+2. Download the reviewed ZIP from the private SPR HTTPS `/downloads/` path, verify its SHA-256 sidecar, extract it, and use **chrome://extensions → Developer mode → Load unpacked**. Confirm that the displayed extension ID matches the stable ID in the `.id` sidecar. Until signing and distribution review are complete, this remains a staging-only package.
 3. Connect to the company endpoint and sign in with the employee account.
-4. Complete password change, MFA and approved-device binding.
+4. Complete password change, Windows Hello enrollment and approved-device binding.
 5. Keep the SPR **My account** tab open while using company mode.
 6. For a provider sign-in, enter the account email first and choose the provider's passkey option.
 7. Confirm the exact eligible passkey is preselected. Complete normal Bitwarden user confirmation and provider user verification.
@@ -65,14 +65,14 @@ Review the CEO activity log after every administrative change. Record only redac
 | Provider does not list a new passkey | Treat registration as incomplete; do not label the SPR record provider-confirmed. |
 | Provider sign-in fails after SPR disable | Re-enable the authorized metadata only after confirming assignment and device state. Remember that provider credentials are separate. |
 | Duplicate extension or stale connection | Disable the duplicate extension, reload the reviewed build, refresh the company/provider tabs and reconnect. |
-| 401 or permission denied | Check employee state, assignment, MFA and approved-device state in the CEO panel. Never share passwords or recovery codes. |
+| 401 or permission denied | Check employee state, assignment, Windows Hello device and approved-device state in the CEO panel. Never share passwords, PINs or recovery codes. |
 
 ## Updates and rollback
 
 1. Create and verify an encrypted custody backup before an update.
 2. Record the current image digest, migration state and Git release checkpoint.
 3. Test the new extension/server pair in isolated staging with central signing disabled.
-4. Verify health, MFA, employee authorization, metadata synchronization and native provider sign-in.
+4. Verify health, Windows Hello, employee authorization, metadata synchronization and native provider sign-in.
 5. For a failed code-only update, restore the previous compatible image. For schema or key-ring changes, restore the complete custody bundle into an isolated location and reconcile access before switching authority.
 6. Never delete the SQLite volume, key ring, protection certificate or backup copies as a rollback shortcut.
 

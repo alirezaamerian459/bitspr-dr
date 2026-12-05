@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.DataProtection;
 using System.Security.Cryptography.X509Certificates;
 using System.Net;
 using System.Threading.RateLimiting;
+using Fido2NetLib;
 using Microsoft.EntityFrameworkCore;
 using Spre.Application;
 using Spre.Domain;
@@ -53,6 +54,11 @@ var port = Environment.GetEnvironmentVariable("SPRE_PORT") ?? "5274";
 if (!int.TryParse(port, out var portNumber) || portNumber is < 1024 or > 65535)
     throw new InvalidOperationException("SPRE_PORT must be between 1024 and 65535.");
 var requireMfa = Environment.GetEnvironmentVariable("SPRE_REQUIRE_MFA") != "false";
+var loginMethod = Environment.GetEnvironmentVariable("SPRE_LOGIN_METHOD") ?? (staging ? "windows-hello" : "totp");
+if (loginMethod is not ("totp" or "windows-hello"))
+    throw new InvalidOperationException("SPRE_LOGIN_METHOD must be totp or windows-hello.");
+if (staging && loginMethod == "totp" && Environment.GetEnvironmentVariable("SPRE_ALLOW_LEGACY_TOTP_TEST") != "true")
+    throw new InvalidOperationException("HTTPS staging requires password plus Windows Hello; legacy TOTP is test-only.");
 var auditRetentionDays = ParseAuditRetentionDays();
 Uri? publicOrigin = null;
 if (staging)
@@ -100,6 +106,7 @@ builder.Services.AddScoped<SessionService>();
 builder.Services.AddScoped<OrganizationManagementService>();
 builder.Services.AddScoped<MfaService>();
 builder.Services.AddScoped<DeviceService>();
+builder.Services.AddScoped<WindowsHelloLoginService>();
 builder.Services.AddScoped<ManagedCredentialService>();
 builder.Services.AddScoped<ManagedPolicyService>();
 builder.Services.AddSingleton(new AuditRetentionPolicy(auditRetentionDays));
@@ -187,16 +194,32 @@ app.MapManagedEndpoints(managedEnabled);
 app.MapCredentialLifecycle();
 
 app.MapPost("/api/v1/login", async (LoginRequest request, EnterpriseDbContext db,
-    EmployeeIdentityService identities, SessionService sessions, MfaService mfa) =>
+    EmployeeIdentityService identities, SessionService sessions, MfaService mfa,
+    WindowsHelloLoginService windowsHello) =>
 {
     var org = await db.Organizations.SingleOrDefaultAsync();
     if (org is null) return Results.Unauthorized();
     var member = await identities.VerifyActiveCredentialsAsync(org.Id, request.Username, request.Password);
     if (member is null) return Results.Unauthorized();
+    if (loginMethod == "windows-hello")
+        return Results.Ok(await windowsHello.BeginAsync(member.Id));
     if (requireMfa || await db.Mfa.AnyAsync(m => m.MemberId == member.Id && m.Enabled))
         return Results.Ok(await mfa.BeginAsync(member.Id));
     var token = await sessions.CreateAsync(member.Id);
     return Results.Ok(new { accessToken = token, expiresInSeconds = 8 * 60 * 60 });
+}).RequireRateLimiting("authentication");
+
+app.MapPost("/api/v1/login/windows-hello", async (WindowsHelloLoginRequest request,
+    WindowsHelloLoginService windowsHello) =>
+{
+    try
+    {
+        var token = await windowsHello.CompleteAsync(request.Ticket, request.Registration, request.Assertion);
+        return token is null ? Results.Unauthorized() : Results.Ok(new { accessToken = token, expiresInSeconds = 8 * 60 * 60 });
+    }
+    catch (UnauthorizedAccessException) { return Results.Unauthorized(); }
+    catch (Fido2VerificationException) { return Results.BadRequest(new { error = "invalid_windows_hello" }); }
+    catch (InvalidOperationException) { return Results.Conflict(new { error = "windows_hello_unavailable" }); }
 }).RequireRateLimiting("authentication");
 
 app.MapPost("/api/v1/mfa/enrollment", async (MfaTicketRequest request, MfaService mfa) =>
@@ -354,12 +377,12 @@ app.MapGet("/api/v1/credentials/summary", async (HttpContext context, SessionSer
     return actor is null ? Results.Unauthorized() : Results.Ok(await management.CredentialSummaryAsync(actor.Id));
 });
 
-app.MapGet("/api/v1/credentials", async (HttpContext context, int? offset, int? limit, string? search, Guid? assigneeId, SessionService sessions,
+app.MapGet("/api/v1/credentials", async (HttpContext context, int? offset, int? limit, string? search, Guid? assigneeId, bool? publicOnly, SessionService sessions,
     OrganizationManagementService management) =>
 {
     var actor = await ResolveActor(context, sessions);
     if (actor is null) return Results.Unauthorized();
-    try { return Results.Ok(await management.ListCredentialsAsync(actor.Id, offset ?? 0, limit ?? 100, search, assigneeId)); }
+    try { return Results.Ok(await management.ListCredentialsAsync(actor.Id, offset ?? 0, limit ?? 100, search, assigneeId, publicOnly ?? false)); }
     catch (ArgumentException) { return Results.BadRequest(new { error = "invalid_input" }); }
     catch (UnauthorizedAccessException) { return Results.NotFound(); }
 });
@@ -435,6 +458,19 @@ app.MapPatch("/api/v1/credentials/{id:guid}/state", async (HttpContext context, 
     catch (KeyNotFoundException) { return Results.NotFound(); }
     catch (InvalidOperationException) { return Results.Conflict(new { error = "invalid_transition" }); }
     catch (ArgumentException) { return Results.BadRequest(new { error = "invalid_state" }); }
+});
+
+app.MapPatch("/api/v1/credentials/{id:guid}/visibility", async (HttpContext context, Guid id,
+    ChangeCredentialVisibilityRequest request, SessionService sessions, OrganizationManagementService management) =>
+{
+    var actor = await ResolveActor(context, sessions);
+    if (actor is null) return Results.Unauthorized();
+    if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+    if (!await management.VerifyAdministratorPasswordAsync(actor.Id, request.CurrentPassword))
+        return Results.BadRequest(new { error = "invalid_password" });
+    try { return Results.Ok(await management.SetCredentialVisibilityAsync(actor.Id, id, request.IsPublic)); }
+    catch (KeyNotFoundException) { return Results.NotFound(); }
+    catch (InvalidOperationException) { return Results.Conflict(new { error = "invalid_transition" }); }
 });
 
 app.MapGet("/api/v1/audit", async (HttpContext context, int? offset, int? limit, string? action, Guid? actorId,
@@ -569,6 +605,9 @@ static async Task<IResult> UpdateAssignment(HttpContext context, Guid credential
 }
 
 internal sealed record LoginRequest(string Username, string Password);
+internal sealed record WindowsHelloLoginRequest(string Ticket,
+    AuthenticatorAttestationRawResponse? Registration,
+    AuthenticatorAssertionRawResponse? Assertion);
 internal sealed record MfaTicketRequest(string Ticket);
 internal sealed record MfaCodeRequest(string Ticket, string Code);
 internal sealed record RecoveryCodesRequest(string CurrentPassword, string Code);
@@ -579,6 +618,7 @@ internal sealed record ChangeRoleRequest(string Role, string CurrentPassword);
 internal sealed record ResetPasswordRequest(string TemporaryPassword, string CurrentPassword);
 internal sealed record ChangeProfileRequest(string CurrentPassword, string Username, string? NewPassword);
 internal sealed record ChangeCredentialStateRequest(string State, string CurrentPassword);
+internal sealed record ChangeCredentialVisibilityRequest(bool IsPublic, string CurrentPassword);
 internal sealed record AssignmentRequest(bool Assigned, string CurrentPassword);
 internal sealed record ReplaceAssignmentsRequest(Guid[] ExpectedMemberIds, Guid[] MemberIds, string CurrentPassword);
 internal sealed record TransferAssignmentRequest(Guid FromMemberId, Guid ToMemberId, string CurrentPassword);

@@ -90,7 +90,8 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
     /// <summary>
     /// Re-checks company session, permissions and exact website policy before a native
     /// Bitwarden assertion. If metadata exists for an RP, an account hint must be assigned
-    /// and active; if no metadata exists yet, legacy personal-vault use remains compatible.
+    /// and active, or be in the administrator-controlled company public vault; if no
+    /// metadata exists yet, legacy personal-vault use remains compatible.
     /// </summary>
     public async Task<ExternalCredentialAuthorization> AuthorizeExternalUseAsync(Guid actorId, string token,
         string rpId, string origin, string? accountHint)
@@ -107,7 +108,7 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
         if (!await allMetadata.AnyAsync()) return new ExternalCredentialAuthorization(false);
 
         var metadata = allMetadata.Where(c => c.State == (int)CredentialState.Active &&
-            (member.Role == (int)MemberRole.Administrator || database.Assignments.Any(a =>
+            (member.Role == (int)MemberRole.Administrator || c.IsPublic || database.Assignments.Any(a =>
                 a.OrganizationId == member.OrganizationId && a.CredentialId == c.Id && a.MemberId == member.Id)));
         if (!await metadata.AnyAsync())
             throw new ManagedAccessException("no_eligible_company_credential");
@@ -413,7 +414,7 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
             database.Credentials.Any(credential => credential.Id == key.Id && credential.RelyingPartyId == rpId &&
                 credential.State == (int)CredentialState.Active) &&
             (allowed.Length == 0 || allowed.Contains(key.WebAuthnCredentialId)) &&
-            (admin || database.Assignments.Any(a => a.OrganizationId == member.OrganizationId &&
+            (admin || database.Credentials.Any(c => c.Id == key.Id && c.IsPublic) || database.Assignments.Any(a => a.OrganizationId == member.OrganizationId &&
                 a.CredentialId == key.Id && a.MemberId == member.Id)));
     }
 

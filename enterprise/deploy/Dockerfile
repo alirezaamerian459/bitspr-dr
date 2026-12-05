@@ -16,7 +16,7 @@ COPY --from=build /out/backup /backup/
 COPY notices/ /notices/
 RUN mkdir -p /data /keys && chown app:app /data /keys
 USER app
-ENV SPRE_ACCESS_MODE=staging SPRE_REQUIRE_MFA=true SPRE_PORT=8443 \
+ENV SPRE_ACCESS_MODE=staging SPRE_REQUIRE_MFA=true SPRE_LOGIN_METHOD=windows-hello SPRE_PORT=8443 \
     SPRE_DATABASE_PATH=/data/spre.db SPRE_KEY_RING_PATH=/keys
 EXPOSE 8443
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 CMD ["dotnet", "Spre.Api.dll", "--health-check"]

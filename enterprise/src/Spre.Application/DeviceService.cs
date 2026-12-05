@@ -147,6 +147,57 @@ public sealed class DeviceService(EnterpriseDbContext database, SessionService s
         AllowedCredentials = [new PublicKeyCredentialDescriptor(Convert.FromBase64String(device.CredentialId))],
         UserVerification = UserVerificationRequirement.Required });
 
+    internal AssertionOptions LoginOptions(IEnumerable<DeviceRow> devices) => Verifier.GetAssertionOptions(new GetAssertionOptionsParams {
+        AllowedCredentials = devices.Select(device => new PublicKeyCredentialDescriptor(Convert.FromBase64String(device.CredentialId))).ToArray(),
+        UserVerification = UserVerificationRequirement.Required });
+
+    internal CredentialCreateOptions LoginRegistrationOptions(Guid memberId, string username,
+        IEnumerable<DeviceRow> devices) => Verifier.RequestNewCredential(new RequestNewCredentialParams {
+            User = new Fido2User { Id = memberId.ToByteArray(), Name = username, DisplayName = username },
+            ExcludeCredentials = devices.Select(device => new PublicKeyCredentialDescriptor(Convert.FromBase64String(device.CredentialId))).ToArray(),
+            AuthenticatorSelection = new AuthenticatorSelection { UserVerification = UserVerificationRequirement.Required,
+                AuthenticatorAttachment = AuthenticatorAttachment.Platform,
+                ResidentKey = ResidentKeyRequirement.Preferred },
+            AttestationPreference = AttestationConveyancePreference.None });
+
+    internal async Task<(DeviceRow Device, bool AutoApproved)> CreateLoginDeviceAsync(MemberRow member,
+        string optionsJson, AuthenticatorAttestationRawResponse response)
+    {
+        var result = await Verifier.MakeNewCredentialAsync(new MakeNewCredentialParams {
+            AttestationResponse = response,
+            OriginalOptions = CredentialCreateOptions.FromJson(optionsJson),
+            IsCredentialIdUniqueToUserCallback = async (args, ct) => !await database.Devices.AnyAsync(d =>
+                d.CredentialId == Convert.ToBase64String(args.CredentialId), ct) });
+        var autoApprove = member.Role == (int)MemberRole.Administrator &&
+            !await database.Devices.AnyAsync(d => d.OrganizationId == member.OrganizationId && d.State == 1);
+        var device = new DeviceRow { Id = Guid.NewGuid(), OrganizationId = member.OrganizationId, MemberId = member.Id,
+            Name = "Windows Hello", CredentialId = Convert.ToBase64String(result.Id), PublicKey = result.PublicKey,
+            SignCount = result.SignCount, BackupEligible = result.IsBackupEligible, State = autoApprove ? 1 : 0,
+            CreatedAtUnixSeconds = clock.GetUtcNow().ToUnixTimeSeconds() };
+        if (device.BackupEligible) throw new InvalidOperationException("Syncable authenticators cannot be used for company login.");
+        database.Devices.Add(device);
+        return (device, autoApprove);
+    }
+
+    /// <summary>
+    /// Verifies a native Windows Hello assertion during login. Pending devices may
+    /// authenticate the company account, but they do not authorize managed passkey
+    /// operations until an administrator approves them.
+    /// </summary>
+    internal async Task VerifyLoginProofAsync(DeviceRow device, string optionsJson,
+        AuthenticatorAssertionRawResponse response, Guid memberId)
+    {
+        if (device.State == 2 || device.BackupEligible || device.MemberId != memberId ||
+            Convert.ToBase64String(response.RawId) != device.CredentialId) throw new UnauthorizedAccessException();
+        var result = await Verifier.MakeAssertionAsync(new MakeAssertionParams { AssertionResponse = response,
+            OriginalOptions = AssertionOptions.FromJson(optionsJson), StoredPublicKey = device.PublicKey,
+            StoredSignatureCounter = checked((uint)device.SignCount),
+            IsUserHandleOwnerOfCredentialIdCallback = (args, _) => Task.FromResult(
+                (args.UserHandle is null || args.UserHandle.SequenceEqual(memberId.ToByteArray())) &&
+                Convert.ToBase64String(args.CredentialId) == device.CredentialId) });
+        device.SignCount = result.SignCount;
+    }
+
     internal async Task VerifyOperationProofAsync(DeviceRow device, string optionsJson, AuthenticatorAssertionRawResponse response, Guid memberId)
     {
         if (device.State != 1 || device.BackupEligible || device.MemberId != memberId ||
