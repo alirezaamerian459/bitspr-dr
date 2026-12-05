@@ -84,14 +84,10 @@ namespace Spre.Persistence.Migrations
                     b.Property<Guid>("CreatorId")
                         .HasColumnType("TEXT");
 
-                    b.Property<string>("WebAuthnCredentialId")
-                        .HasMaxLength(512)
-                        .HasColumnType("TEXT");
-
-                    b.Property<bool>("IsPublic")
+                    b.Property<long?>("DeletionRequestedAtUnixSeconds")
                         .HasColumnType("INTEGER");
 
-                    b.Property<long?>("DeletionRequestedAtUnixSeconds")
+                    b.Property<bool>("IsPublic")
                         .HasColumnType("INTEGER");
 
                     b.Property<Guid>("OrganizationId")
@@ -105,6 +101,10 @@ namespace Spre.Persistence.Migrations
                     b.Property<int>("State")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("WebAuthnCredentialId")
+                        .HasMaxLength(512)
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
 
                     b.HasIndex("OrganizationId", "CreatorId");
@@ -115,52 +115,6 @@ namespace Spre.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("Credentials");
-                });
-
-            modelBuilder.Entity("Spre.Persistence.ExternalVaultBindingRow", b =>
-                {
-                    b.Property<Guid>("CredentialId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("BitwardenCipherId")
-                        .IsRequired()
-                        .HasMaxLength(128)
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("BitwardenCollectionId")
-                        .IsRequired()
-                        .HasMaxLength(128)
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("BitwardenOrganizationId")
-                        .IsRequired()
-                        .HasMaxLength(128)
-                        .HasColumnType("TEXT");
-
-                    b.Property<long>("LastObservedAtUnixSeconds")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<string>("LastErrorCode")
-                        .HasMaxLength(80)
-                        .HasColumnType("TEXT");
-
-                    b.Property<Guid>("OrganizationId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("ProviderOrigin")
-                        .IsRequired()
-                        .HasMaxLength(512)
-                        .HasColumnType("TEXT");
-
-                    b.Property<int>("State")
-                        .HasColumnType("INTEGER");
-
-                    b.HasKey("CredentialId");
-
-                    b.HasIndex("OrganizationId", "BitwardenOrganizationId", "BitwardenCipherId")
-                        .IsUnique();
-
-                    b.ToTable("ExternalVaultBindings");
                 });
 
             modelBuilder.Entity("Spre.Persistence.DeviceCeremonyRow", b =>
@@ -251,6 +205,54 @@ namespace Spre.Persistence.Migrations
                     b.ToTable("Devices");
                 });
 
+            modelBuilder.Entity("Spre.Persistence.ExternalVaultBindingRow", b =>
+                {
+                    b.Property<Guid>("CredentialId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("BitwardenCipherId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("BitwardenCollectionId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("BitwardenOrganizationId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LastErrorCode")
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("LastObservedAtUnixSeconds")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ProviderOrigin")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("State")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("CredentialId");
+
+                    b.HasIndex("OrganizationId", "CredentialId");
+
+                    b.HasIndex("OrganizationId", "BitwardenOrganizationId", "BitwardenCipherId")
+                        .IsUnique();
+
+                    b.ToTable("ExternalVaultBindings");
+                });
+
             modelBuilder.Entity("Spre.Persistence.LoginChallengeRow", b =>
                 {
                     b.Property<Guid>("Id")
@@ -261,9 +263,6 @@ namespace Spre.Persistence.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<bool>("Enrollment")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<bool>("WebAuthn")
                         .HasColumnType("INTEGER");
 
                     b.Property<long>("ExpiresAtUnixSeconds")
@@ -280,11 +279,14 @@ namespace Spre.Persistence.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("TEXT");
 
-                    b.Property<string>("WebAuthnOptionsJson")
-                        .HasColumnType("TEXT");
-
                     b.Property<bool>("Used")
                         .HasColumnType("INTEGER");
+
+                    b.Property<bool>("WebAuthn")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("WebAuthnOptionsJson")
+                        .HasColumnType("TEXT");
 
                     b.HasKey("Id");
 
@@ -615,16 +617,6 @@ namespace Spre.Persistence.Migrations
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("Spre.Persistence.ExternalVaultBindingRow", b =>
-                {
-                    b.HasOne("Spre.Persistence.CredentialRow", null)
-                        .WithMany()
-                        .HasForeignKey("OrganizationId", "CredentialId")
-                        .HasPrincipalKey("OrganizationId", "Id")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-                });
-
             modelBuilder.Entity("Spre.Persistence.DeviceCeremonyRow", b =>
                 {
                     b.HasOne("Spre.Persistence.MemberRow", null)
@@ -640,6 +632,16 @@ namespace Spre.Persistence.Migrations
                     b.HasOne("Spre.Persistence.MemberRow", null)
                         .WithMany()
                         .HasForeignKey("OrganizationId", "MemberId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Spre.Persistence.ExternalVaultBindingRow", b =>
+                {
+                    b.HasOne("Spre.Persistence.CredentialRow", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "CredentialId")
                         .HasPrincipalKey("OrganizationId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();

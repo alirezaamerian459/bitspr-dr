@@ -474,6 +474,12 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
         if (!await database.RelyingPartyRules.AnyAsync(p => p.OrganizationId == orgId && p.RelyingPartyId == rpId && p.Origin == normalized))
             throw new ManagedAccessException("website_policy_denied");
     }
+
+    private async Task<MemberRow> RequireActiveAsync(Guid memberId) =>
+        await database.Members.SingleOrDefaultAsync(m => m.Id == memberId &&
+            m.State == (int)MemberState.Active && !m.MustChangePassword)
+        ?? throw new UnauthorizedAccessException();
+
     private async Task<ProtectedPasskeyRow> RequireCredentialAsync(Guid memberId, Guid orgId, Guid id, string rpId, string[] allowed)
     {
         if (!await management.CanUseCredentialAsync(memberId, id))

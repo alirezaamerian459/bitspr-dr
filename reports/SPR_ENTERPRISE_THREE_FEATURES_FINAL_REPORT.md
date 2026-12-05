@@ -1,6 +1,6 @@
 # SPR Enterprise — Three-Feature Status Report
 
-Date: 2026-12-05  
+Date: 2026-12-05 (validation rerun)
 Scope: Company Public Vault, Linken Sphere compatibility, and full employee company-vault transfer  
 Release status: **Staging only; production rollout blocked**
 
@@ -9,6 +9,8 @@ Release status: **Staging only; production rollout blocked**
 The existing SPR application and native Bitwarden authenticator remain preserved. The SPR-side Public Vault bridge is implemented and checkpointed, but the requested feature is not yet accepted as a real shared vault because an isolated Bitwarden-compatible organization backend and two-client encrypted-sync test have not been completed.
 
 The current implementation deliberately does not copy private keys, create a central signer, or treat client-reported metadata as proof of current organization membership. Those restrictions are necessary for the original Bitwarden cryptographic boundary.
+
+This validation pass fixed two repository defects: the managed credential service was calling a missing active-member guard, and the external-binding migration/snapshot omitted the composite organization/credential index. The local .NET 10 build and all non-TLS enterprise suites now pass. The only failed local check is the Windows synthetic HTTPS harness: Kestrel reaches “Now listening,” but Windows Schannel terminates the self-signed PFX handshake before `/health`. This is a host test-harness limitation; it is not evidence of provider compatibility and does not change the Ubuntu staging path.
 
 ## Baseline and checkpoints
 
@@ -27,11 +29,16 @@ The native Bitwarden authenticator still performs vault decryption, user confirm
 Verification performed:
 
 - Managed FIDO2 regression: **15/15 passed**.
+- Smart resolver regression: **5/5 passed**.
 - Chrome extension build: **passed**; webpack completed with existing unused-file warnings.
 - Dashboard regression tests: **8/8 passed**.
 - Dashboard JavaScript syntax: **passed**.
+- Enterprise .NET 10 build: **passed**, 0 warnings/errors, using the repository-local SDK 10.0.404.
+- Enterprise suites: Domain 12, Persistence 4, Migrations 6, Application 63, MFA 31, Device 26, Managed 30, Lifecycle 14, Backup 9 and Recovery 9 assertions **passed**.
+- HTTP loopback MFA suite: **15/15 passed**.
+- EF model drift check: **passed** (`No changes have been made to the model since the last migration`).
 - Git patch checks: **passed**.
-- Enterprise .NET build: **blocked locally** because this workstation has SDK 8.0.424 while the project targets .NET 10. No server migration was claimed.
+- Windows synthetic HTTPS suite: **blocked** before `/health` by Schannel/PFX handshake failure; no provider credentials or production services were involved.
 
 ## Feature 1 — Company Public Vault
 
@@ -86,6 +93,14 @@ No production server was built or deployed from this checkout. A separate host/V
 
 The existing feasibility comparison is in [SELF_HOSTED_VAULT_PRODUCTION_FEASIBILITY.md](C:\Users\DrGame\Desktop\passkey\reports\SELF_HOSTED_VAULT_PRODUCTION_FEASIBILITY.md).
 
+## Diagnostic fixes applied in this validation pass
+
+- Added the missing `RequireActiveAsync` guard in `ManagedCredentialService`; managed endpoints now reject inactive or first-password-change members before credential access.
+- Added the `IX_ExternalVaultBindings_OrganizationId_CredentialId` migration index and synchronized the EF model snapshot.
+- Made the migration check derive its expected count from the registered migration set instead of a brittle hard-coded number.
+- Updated the synthetic application check so Public Vault metadata alone does not grant unassigned use; an observed native organization binding is required.
+- Disabled machine-proxy routing for the loopback HTTP harness so synthetic local traffic cannot be sent outside the test host.
+
 ## Required next implementation gate
 
 1. Select and approve an isolated backend: an AGPL-only official build after license review, or an explicitly approved Vaultwarden compatibility lab.
@@ -93,7 +108,7 @@ The existing feasibility comparison is in [SELF_HOSTED_VAULT_PRODUCTION_FEASIBIL
 3. Create one disposable organization, one administrator, two employees and a Company Public Vault collection.
 4. Move a native FIDO2 cipher into that collection using the original Bitwarden client.
 5. Synchronize both employee clients and prove shared authentication, isolation, removal and reassignment.
-6. Resolve the .NET 10 build environment, apply the SPR migration only to the isolated database, and run the full regression/recovery suite.
+6. Apply the SPR migration only to the isolated database and run the Linux HTTPS regression/recovery suite; the repository-local .NET 10 build and all non-TLS suites are already green.
 7. Complete independent security and licensing review before any employee rollout.
 
 Until these gates pass, the correct status is **not production-ready**. Making the Public Vault work without the encrypted organization backend would require raw-key copying or central signing, both explicitly prohibited by the project security boundary.

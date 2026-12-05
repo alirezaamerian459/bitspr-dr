@@ -131,8 +131,23 @@ Check((await management.ListCredentialsAsync(member.Id)).Single().Id == credenti
     "employee sees assigned active credential metadata");
 await management.SetCredentialVisibilityAsync(ceoId, credentialId, true);
 Check(await management.CanUseCredentialAsync(member.Id, credentialId) &&
+    !await management.CanUseCredentialAsync(secondMemberId, credentialId),
+    "public vault metadata alone does not grant an unassigned employee native credential use");
+db.ExternalVaultBindings.Add(new ExternalVaultBindingRow
+{
+    CredentialId = credentialId,
+    OrganizationId = orgId,
+    ProviderOrigin = "https://example.test",
+    BitwardenOrganizationId = "synthetic-organization",
+    BitwardenCollectionId = "synthetic-collection",
+    BitwardenCipherId = "synthetic-cipher",
+    State = (int)ExternalVaultBindingState.Observed,
+    LastObservedAtUnixSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+});
+await db.SaveChangesAsync();
+Check(await management.CanUseCredentialAsync(member.Id, credentialId) &&
     await management.CanUseCredentialAsync(secondMemberId, credentialId),
-    "public vault metadata authorizes every active employee");
+    "observed native organization binding authorizes public vault use");
 Check((await management.ListCredentialsAsync(secondMemberId, publicOnly: true)).Single(c => c.Id == credentialId).IsPublic,
     "public vault metadata is visible to another employee");
 Check((await management.ListVirtualVaultsAsync(secondMemberId)).Single(v => v.IsPublic).ActiveCredentialCount == 1,

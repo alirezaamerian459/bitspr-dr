@@ -117,6 +117,11 @@ if (container)
 }
 using var handler = new HttpClientHandler();
 using var readinessHandler = new HttpClientHandler();
+// These checks target the synthetic loopback listener. Never route them
+// through a machine proxy: a proxy can make a healthy local HTTPS endpoint
+// appear unavailable and can also expose synthetic test traffic externally.
+handler.UseProxy = false;
+readinessHandler.UseProxy = false;
 Func<HttpRequestMessage, X509Certificate2?, X509Chain?, SslPolicyErrors, bool> validateCertificate = (_, certificate, _, errors) =>
 {
     return certificate is not null && certificate.GetCertHashString(HashAlgorithmName.SHA256) == fingerprint &&

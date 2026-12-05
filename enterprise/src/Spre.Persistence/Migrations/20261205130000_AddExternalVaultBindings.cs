@@ -51,6 +51,11 @@ public partial class AddExternalVaultBindings : Migration
             table: "ExternalVaultBindings",
             columns: new[] { "OrganizationId", "BitwardenOrganizationId", "BitwardenCipherId" },
             unique: true);
+
+        migrationBuilder.CreateIndex(
+            name: "IX_ExternalVaultBindings_OrganizationId_CredentialId",
+            table: "ExternalVaultBindings",
+            columns: new[] { "OrganizationId", "CredentialId" });
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)

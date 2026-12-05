@@ -46,8 +46,10 @@ Disabling or removing a Public Vault record blocks future SPR-authorized operati
 | Dashboard regression suite | **PASSED** | `node --test enterprise/test/dashboard.test.cjs` — 8/8 |
 | Patch whitespace check | **PASSED** | `git diff --check` |
 | Chrome extension build | **PASSED** | `npm.cmd run build:chrome --workspace @bitwarden/browser`; webpack compiled successfully (existing unused-file warnings only) |
-| Enterprise .NET build | **BLOCKED** | Host has .NET SDK 8.0.424; project targets .NET 10.0 and fails with `NETSDK1045`. No server binary was claimed or deployed. |
-| EF migration execution | **NOT RUN** | Requires the pinned .NET 10 SDK and an isolated database. |
+| Enterprise .NET build | **PASSED** | Repository-local .NET SDK 10.0.404 built `Spre.Api` with 0 warnings/errors. |
+| EF migration/model verification | **PASSED** | Fresh migration checks passed (6 assertions); `dotnet-ef migrations has-pending-model-changes` reported no model drift. |
+| Enterprise regression suites | **PASSED** | Domain, persistence, application, MFA, device, managed, lifecycle, backup and recovery suites all passed. |
+| Windows synthetic HTTPS harness | **BLOCKED** | Kestrel starts, but Windows Schannel rejects the self-signed PFX handshake before `/health`; Ubuntu/Linux staging remains the authoritative HTTPS target. |
 | Live organization cipher synchronization | **NOT TESTED** | No isolated approved Bitwarden organization backend and disposable two-client test setup was available. |
 | Employee use of a shared Public Vault passkey | **NOT TESTED** | Must be proven through native encrypted organization synchronization, not SPR metadata. |
 
