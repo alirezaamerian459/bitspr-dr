@@ -41,6 +41,8 @@ Verification performed:
 - Git patch checks: **passed**.
 - Windows synthetic HTTPS suite: **blocked** before `/health` by Schannel/PFX handshake failure; no provider credentials or production services were involved.
 
+Windows evidence for that classification: the synthetic API log reports `Now listening on: https://127.0.0.1:<port>`, `Test-NetConnection` succeeds on the selected loopback port, but both the Windows HTTPS client and OpenSSL client terminate during TLS before an HTTP status is returned. The check therefore reports `API ready` failure without exposing any synthetic password, certificate password or WebAuthn material.
+
 ## Feature 1 — Company Public Vault
 
 ### Implemented
