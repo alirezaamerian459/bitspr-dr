@@ -396,6 +396,15 @@ app.MapGet("/api/v1/credentials/{id:guid}/access", async (HttpContext context, G
         ? Results.Ok(new { allowed = true }) : Results.NotFound();
 });
 
+app.MapGet("/api/v1/credentials/{id:guid}/external-binding", async (HttpContext context, Guid id,
+    SessionService sessions, ManagedCredentialService managedCredentials) =>
+{
+    var actor = await ResolveActor(context, sessions);
+    if (actor is null) return Results.Unauthorized();
+    var binding = await managedCredentials.GetExternalBindingAsync(actor.Id, id);
+    return binding is null ? Results.NotFound() : Results.Ok(binding);
+});
+
 app.MapGet("/api/v1/vaults", async (HttpContext context, SessionService sessions,
     OrganizationManagementService management) =>
 {

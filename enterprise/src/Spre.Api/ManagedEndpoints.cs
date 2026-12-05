@@ -25,7 +25,15 @@ internal static class ManagedEndpoints
             if (!enabled) return Disabled();
             return await Run(async () => Results.Ok(new {
                 credentialId = await keys.RegisterExternalCredentialAsync(actor.Id, Token(context),
-                    request.RelyingPartyId, request.Origin, request.AccountLabel) }));
+                    request.RelyingPartyId, request.Origin, request.AccountLabel, request.ProviderCredentialId) }));
+        });
+        routes.MapPost("/external-credentials/reconcile", async (HttpContext context,
+            ExternalCredentialObservation request, SessionService sessions, ManagedCredentialService keys) =>
+        {
+            var actor = await sessions.ResolveAsync(Token(context));
+            if (actor is null) return Results.Unauthorized();
+            if (!enabled) return Disabled();
+            return await Run(async () => Results.Ok(await keys.ObserveExternalBindingAsync(actor.Id, Token(context), request)));
         });
         routes.MapPost("/external-use", async (HttpContext context, ExternalUseRequest request,
             SessionService sessions, ManagedCredentialService keys) =>
@@ -145,7 +153,8 @@ internal static class ManagedEndpoints
     private sealed record CandidateRequest(string RelyingPartyId, string Origin, string[]? AllowCredentialIds, string? AccountHint);
     private sealed record CandidatePageRequest(string RelyingPartyId, string Origin, string[]? AllowCredentialIds,
         string? AccountHint, int? Offset, int? Limit);
-    private sealed record ExternalCredentialRequest(string RelyingPartyId, string Origin, string AccountLabel);
+    private sealed record ExternalCredentialRequest(string RelyingPartyId, string Origin, string AccountLabel,
+        string? ProviderCredentialId);
     private sealed record ExternalUseRequest(string RelyingPartyId, string Origin, string? AccountHint);
     private sealed record CompleteOperationRequest(AuthenticatorAssertionRawResponse Proof);
     private sealed record PermissionRequest(bool CanRegister, bool CanUse, string CurrentPassword);

@@ -1,138 +1,79 @@
 # SPR Enterprise — Public Vault Completion Report
 
-**Date:** 2026-12-05  
-**Scope:** Actual company-owned/shared passkey availability, Public Vault authorization, and supported Bitwarden organization reuse  
-**Release status:** **Not complete for the original shared-credential requirement**
+Date: 2026-12-05
+Status: **SPR bridge implemented; provider-backed shared-vault acceptance remains blocked**
 
-## Executive result
+## What changed
 
-The current SPR Public Vault implementation is a safe metadata and authorization layer. It is not an encrypted shared-credential vault. A public record can be visible to active employees and can pass SPR policy checks, but the original Bitwarden authenticator can only sign when the employee's local encrypted Bitwarden vault contains the corresponding private key.
+The SPR side now has a strict, non-secret bridge for native Bitwarden organization ciphers:
 
-The source audit confirms that Bitwarden already has the required organization-owned cipher, collection, organization-key, membership, and encrypted-sync mechanisms. The simplest secure path is therefore to integrate SPR management with a supported Bitwarden organization/collection deployment and keep SPR as the policy, assignment, audit, and exact-selection layer. Implementing that path is a major architecture/server integration and is intentionally **not started** without owner approval.
+- Native Bitwarden registration still creates the passkey, encrypts it and stores it through the original Bitwarden vault flow.
+- The browser build sends the public WebAuthn credential identifier after native registration.
+- After a successful native assertion, the browser observes the local decrypted cipher's opaque organization, collection and cipher identifiers.
+- SPR stores only those opaque references and an `observed` state. It never receives a private key, cipher payload, vault key, WebAuthn challenge, assertion, password or token.
+- Employee Public Vault authorization now requires an observed native organization binding. An unlinked public record remains visible as metadata but is not advertised as usable shared access.
+- The dashboard distinguishes `unlinked`, `observed`, `stale`, `revoked` and `failed` external-link states and explains the offline-cache/provider-revocation limitations.
+- A read-only external-binding endpoint is available for authorized members.
 
-No private keys were exported, copied into SPR, or used by a central signer. The original Bitwarden authenticator and Smart Passkey Resolver remain unchanged by this work.
+## Files changed
 
-## P0 — Baseline and preservation
+- `enterprise/src/Spre.Domain/OrganizationModel.cs`
+- `enterprise/src/Spre.Persistence/EnterpriseDbContext.cs`
+- `enterprise/src/Spre.Persistence/Migrations/20261205130000_AddExternalVaultBindings.cs`
+- `enterprise/src/Spre.Persistence/Migrations/20261205130000_AddExternalVaultBindings.Designer.cs`
+- `enterprise/src/Spre.Persistence/Migrations/EnterpriseDbContextModelSnapshot.cs`
+- `enterprise/src/Spre.Application/ManagedCredentialService.cs`
+- `enterprise/src/Spre.Application/OrganizationManagementService.cs`
+- `enterprise/src/Spre.Api/ManagedEndpoints.cs`
+- `enterprise/src/Spre.Api/Program.cs`
+- `enterprise/src/Spre.Api/wwwroot/app.js`
+- `bitwarden-clients/apps/browser/src/autofill/fido2/services/managed-fido2-authenticator.service.ts`
+- `bitwarden-clients/apps/browser/src/autofill/fido2/services/managed-fido2-authenticator.service.spec.ts`
+- `bitwarden-clients/apps/browser/src/background/main.background.ts`
+
+## Safety boundary
+
+The bridge is an observation and policy layer, not a new authenticator. Bitwarden remains responsible for WebAuthn validation, confirmation, vault unlock, encryption, private-key custody and signing. SPR's `observed` state means that a native client reported a successfully used organization cipher; it does not prove that every client is synchronized, that an offline cache is erased, or that Microsoft/PlayStation removed a provider credential.
+
+Disabling or removing a Public Vault record blocks future SPR-authorized operations through connected clients. It cannot revoke a provider-side passkey, terminate an already-established provider session or erase a previously cached/exported cipher.
+
+## Verification performed
 
 | Check | Result | Evidence |
 |---|---|---|
-| Baseline source revision | PASS | `bacd215de851698b967d184539e83c1a06426c06` |
-| Existing work preserved | PASS | Dirty worktree inspected; no reset, checkout, or destructive cleanup performed |
-| Metadata Public Vault migration retained | PASS | `20261205120000_AddPublicVaultMetadata` and model snapshot present |
-| Existing Windows Hello and deployment work retained | PASS | Existing modified/untracked files preserved |
-| Git checkpoint | **BLOCKED** | `git add -A`/`git commit` failed: `Unable to create '.git/index.lock': Permission denied`; no index changes were made |
-| Production deployment | NOT PERFORMED | Staging-only scope preserved |
+| Managed authenticator focused regression | **PASSED** | `npm.cmd test -- --runInBand apps/browser/src/autofill/fido2/services/managed-fido2-authenticator.service.spec.ts` — 15/15, including native organization-binding reconciliation |
+| Dashboard JavaScript syntax | **PASSED** | `node --check enterprise/src/Spre.Api/wwwroot/app.js` |
+| Dashboard regression suite | **PASSED** | `node --test enterprise/test/dashboard.test.cjs` — 8/8 |
+| Patch whitespace check | **PASSED** | `git diff --check` |
+| Chrome extension build | **PASSED** | `npm.cmd run build:chrome --workspace @bitwarden/browser`; webpack compiled successfully (existing unused-file warnings only) |
+| Enterprise .NET build | **BLOCKED** | Host has .NET SDK 8.0.424; project targets .NET 10.0 and fails with `NETSDK1045`. No server binary was claimed or deployed. |
+| EF migration execution | **NOT RUN** | Requires the pinned .NET 10 SDK and an isolated database. |
+| Live organization cipher synchronization | **NOT TESTED** | No isolated approved Bitwarden organization backend and disposable two-client test setup was available. |
+| Employee use of a shared Public Vault passkey | **NOT TESTED** | Must be proven through native encrypted organization synchronization, not SPR metadata. |
 
-The worktree contains broader previously uncommitted SPR changes in addition to the Public Vault changes. They were not discarded or silently rewritten. The intended checkpoint is a local commit of the complete preserved worktree, not a partial commit that would make the repository appear clean while omitting required changes. The verified baseline is the current HEAD (`bacd215de851698b967d184539e83c1a06426c06`) plus the unchanged dirty worktree listed by `git status --short`; the report itself has SHA-256 `FDD414BAE5C26D243A753E2B6A230B1F08EB68F76411BFDD58389557C24B19E8`.
+## Current operational state
 
-## What is implemented now
+The existing SPR metadata Public Vault and employee management remain intact. The new bridge is additive and central signing remains disabled. The working Ubuntu deployment was not modified.
 
-### SPR metadata Public Vault
+The feature is **not yet complete under the requested acceptance criterion** because the repository does not contain a configured, isolated Bitwarden organization backend with an organization, collection, two test identities and authorized provider accounts. Without that backend, it is impossible to truthfully demonstrate that an employee receives and uses the same encrypted native passkey.
 
-- `CredentialRow.IsPublic` and migration `20261205120000_AddPublicVaultMetadata`.
-- Administrator-only visibility transition with current-password confirmation.
-- Public records visible to active employees through SPR metadata endpoints and the dashboard.
-- Active public records accepted by SPR authorization, while exact RP ID, HTTPS origin, account matching, employee state, device/session state, and permission checks remain enforced.
-- Removing public visibility restores assignment-only authorization.
-- Audit events and public-vault counts exclude public records from private “unassigned” totals.
-- The UI explicitly states that an employee still needs an eligible native Bitwarden credential.
+## Required acceptance run
 
-This is intentionally metadata-only. It does not make a CEO-created native passkey usable on a device that does not already possess the corresponding encrypted Bitwarden cipher.
+1. Provision an isolated, legally approved Bitwarden organization backend (official AGPL-only server POC or an explicitly approved Vaultwarden POC). Do not point the current SPR deployment at it.
+2. Create a `Company Public Vault` collection and two disposable employee identities.
+3. Create a Microsoft and/or PlayStation passkey with the original Bitwarden authenticator and confirm provider-side registration.
+4. Move the native cipher into the organization collection using Bitwarden's supported client operation.
+5. While connected to SPR, use the credential once as the owner so the opaque organization binding is observed.
+6. Sync the second employee's native Bitwarden vault and verify the encrypted cipher is present locally.
+7. Authenticate as the second employee through the normal Bitwarden confirmation flow.
+8. Remove collection access, sync/lock both clients, and verify future SPR authorization is denied. Record any read-only offline cache or existing provider-session behavior separately.
+9. Reassign the cipher/collection to another employee and repeat the sign-in test.
 
-### Existing native authentication preserved
+## Remaining blockers
 
-The pinned Bitwarden client still performs the provider-facing operation. In `bitwarden-clients/libs/common/src/platform/services/fido2/fido2-authenticator.service.ts`:
+- Pinned .NET 10 SDK is required to compile and apply the new migration.
+- An isolated organization backend and license-approved deployment must be selected before live synchronization testing.
+- Provider-confirmed Microsoft and PlayStation shared-cipher tests must be run with disposable authorized accounts.
+- Independent security and licensing review remains required before employee rollout.
 
-- `makeCredential` asks for Bitwarden user confirmation, generates the key pair, stores the FIDO2 credential in the login cipher, and returns the attestation.
-- `getAssertion` resolves an eligible local cipher, decrypts it, requires the existing verification/reprompt behavior, and signs the assertion with the local private key.
-- The Smart Passkey Resolver remains a selection step; it is not a key-transfer mechanism.
-
-The FIDO2 credential models (`libs/common/src/vault/models/domain/fido2-credential.ts`, `data/fido2-credential.data.ts`, and `view/fido2-credential.view.ts`) contain the encrypted key material in the cipher view. SPR must never receive or store that material.
-
-## Native Bitwarden organization-sharing audit
-
-The local Bitwarden source and pinned client provide the building blocks needed for a real shared company vault:
-
-| Capability | Source evidence | Finding |
-|---|---|---|
-| Move a cipher into an organization | `libs/common/src/vault/services/default-cipher-encryption.service.ts` (`moveToOrganization`) | Existing client operation changes the cipher to organization ownership and re-encrypts it through the SDK. |
-| FIDO2 key preservation during move | `libs/common/src/vault/services/default-cipher-encryption.service.spec.ts` (`re-encrypt any fido2 credentials`) | The supported path includes FIDO2 credentials in the encrypted cipher; it does not export raw keys. |
-| Organization-key encryption | `libs/common/src/vault/services/cipher.service.ts` and `types/key` | Organization ciphers are decrypted with an organization key obtained by the client key service. |
-| Collection assignment | `cipher.service.ts`, collection services, and `collectionIds` handling | Ciphers are assigned to collections; collection membership controls which users receive them. |
-| Encrypted synchronization | `.local/bitwarden-server/src/Api/Vault/Controllers/SyncController.cs` | Sync returns organization membership, collections, collection-cipher mappings, and authorized ciphers. |
-| Employee-visible organization ciphers | `.local/bitwarden-server/src/Core/Vault/Queries/OrganizationCiphersQuery.cs` | Users receive organization ciphers through collection assignment, not through a metadata-only side channel. |
-| Collection administration | `.local/bitwarden-server/src/Api/AdminConsole/Public/Controllers/CollectionsController.cs` | Organization-authorized collection APIs already exist. |
-| Membership and permissions | Bitwarden Admin Console organization/member/group controllers and client organization services | Existing organization membership/role/access controls must remain the authority. |
-
-### Security consequence
-
-The supported model is encrypted organization-cipher synchronization. Each authorized employee receives an encrypted organization cipher and obtains the organization key through the normal Bitwarden key-management flow. The local Bitwarden authenticator can then decrypt the FIDO2 credential and sign normally. SPR cannot safely reproduce this by copying a key or by returning metadata from its own API.
-
-## Recommended integration architecture (approval required)
-
-1. Run a supported, isolated Bitwarden organization/server endpoint for company vault data using the pinned/licensed components.
-2. Create a **Company Public Vault** collection owned by the organization.
-3. Add employees as independent organization members with least-privilege collection access.
-4. Have the CEO create or move the native Bitwarden login cipher into that collection using the existing Bitwarden client operation.
-5. Let Bitwarden perform organization-key encryption and encrypted synchronization to authorized employee clients.
-6. Keep SPR as the management/policy plane: employee state, device/session approval, RP/origin rules, exact account hints, audit, public-vault assignment, and resolver preselection.
-7. Add only a narrow integration boundary (organization/cipher/collection identifiers and status); never send FIDO2 key values, passwords, tokens, challenges, or raw WebAuthn responses to SPR.
-
-This architecture satisfies the actual shared-credential requirement without replacing the authenticator. It also preserves the important limitation: a user may retain an encrypted cached copy while authorized, and an already-established provider session or provider-side credential is not revoked merely by removing SPR access.
-
-### Alternatives rejected
-
-- **Current metadata-only Public Vault:** safe but cannot provide the private key to another device; does not meet the requirement.
-- **SPR central signer/private-key custody:** prohibited for this phase; it would create a new security-critical authenticator, require independent protocol/security review, and has not demonstrated Microsoft/PSN compatibility.
-- **Raw private-key export/copy between employees:** prohibited; breaks Bitwarden's cryptographic boundary and creates uncontrolled copies.
-
-## Transfers and offboarding
-
-Supported organization-cipher reassignment can cover employee→employee, employee→Public Vault, Public Vault→employee, selected credentials, and full collection transfers once the organization integration exists. Existing personally owned ciphers require a supported move/re-encryption or provider-supported replacement; changing an SPR row is not a transfer.
-
-After removal or suspension:
-
-- future sync and SPR authorization should deny the employee;
-- a device may retain an encrypted/offline cache until Bitwarden lock/key removal behavior takes effect;
-- previously copied credentials, exported secrets, or existing Microsoft/PSN sessions cannot be revoked by SPR metadata alone;
-- provider-side credential deletion remains a separate provider operation.
-
-These limitations must be shown in the CEO UI and onboarding/offboarding procedures.
-
-## Functional acceptance matrix
-
-| Requirement | Status | Reason/evidence |
-|---|---|---|
-| CEO places an active metadata record in Public Vault | **PASSED** | Existing application checks and API/dashboard implementation |
-| Active employee sees public metadata | **PASSED** | Public visibility tests; 63 application assertions total |
-| Removing public visibility restores assignment enforcement | **PASSED** | Focused application test |
-| Company-owned encrypted passkey syncs to a second employee | **BLOCKED** | Bitwarden organization server/key integration is not part of SPR staging |
-| Second employee authenticates with the shared credential | **NOT TESTED/BLOCKED** | No supported organization cipher was delivered to the second client |
-| Unauthorized employee is denied | **PASSED for SPR metadata policy** | Existing active-state/assignment checks; provider credential revocation is separate |
-| Employee-to-employee/full vault transfer | **BLOCKED** | Requires organization collections and ownership transfer integration |
-| Microsoft provider registration/authentication through Public Vault | **NOT TESTED** | Requires authorized disposable accounts and integrated encrypted organization sync |
-| PlayStation provider registration/authentication through Public Vault | **NOT TESTED** | Same limitation |
-| Original Bitwarden authenticator unchanged | **PASSED** | No authenticator or cryptographic source changes made here |
-| Linken Sphere compatibility | **SEPARATE / NOT TESTED** | Kept outside Public Vault scope |
-
-## Verification run
-
-Previously executed local checks remain green:
-
-- `dotnet10 build enterprise/src/Spre.Api/Spre.Api.csproj --no-restore` — passed, 0 warnings/errors.
-- `dotnet10 run ... Spre.Application.Checks --no-build` — passed, 63 assertions.
-- `dotnet10 run ... Spre.Migrations.Checks --no-build` — passed, 6 assertions; all 9 migrations discovered/applied.
-- `dotnet10 run ... Spre.Managed.Checks --no-build` — passed, 30 assertions.
-- `node --check enterprise/src/Spre.Api/wwwroot/app.js` — passed.
-- `node --test enterprise/test/dashboard.test.cjs` — passed, 8/8.
-
-No live provider test is claimed by this report. No Ubuntu deployment was changed for this feature.
-
-## Licensing and distribution
-
-The local Bitwarden server checkout's `LICENSE.txt` states that the repository contains AGPL-3.0 code and separately identified Bitwarden License/source-available code. The exact files selected for deployment, any commercial modules, Bitwarden branding, and employee distribution model require a licensing review before release. This report does not grant permission to redistribute or remove attribution.
-
-## Decision and next action
-
-The metadata Public Vault should remain in place as a policy/audit view, but it must not be advertised as a usable shared passkey vault. The next implementation step requires owner approval for the recommended Bitwarden organization/server integration and a separate isolated staging environment. Until that approval and licensing review are complete, the shared-credential requirement remains **not implemented**, central signing remains disabled, and production rollout remains blocked.
-
+Until those gates pass, the correct status is **staging-only / production blocked**. The bridge prevents SPR from pretending that metadata alone is a usable shared credential.

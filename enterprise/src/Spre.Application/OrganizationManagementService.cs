@@ -9,7 +9,8 @@ public sealed record EmployeeView(Guid Id, string Username, MemberRole Role, Mem
 public sealed record CredentialSummary(int TotalCredentials, int ActiveCredentials, int DisabledCredentials, int UnassignedCredentials);
 public sealed record CredentialView(Guid Id, string RelyingPartyId, string AccountLabel,
     CredentialState State, Guid CreatorId, IReadOnlyList<Guid> AssignedMemberIds, bool HasProtectedKey = false,
-    DateTimeOffset? DeletionAvailableAtUtc = null, bool IsPublic = false);
+    DateTimeOffset? DeletionAvailableAtUtc = null, bool IsPublic = false,
+    string ExternalBindingState = "unlinked", bool ProviderUseReady = false);
 public sealed record AuditView(Guid Id, Guid ActorId, Guid TargetId, string Action, string Result, DateTimeOffset OccurredAtUtc);
 public sealed record AuditFilter(string? Action = null, Guid? ActorId = null, DateTimeOffset? FromUtc = null, DateTimeOffset? ToUtc = null);
 public sealed record VirtualVaultView(Guid MemberId, string Name, int ActiveCredentialCount, bool IsPublic = false);
@@ -78,11 +79,16 @@ public sealed class OrganizationManagementService(
             .ToListAsync();
         var protectedIds = await database.ProtectedPasskeys.AsNoTracking().Where(k => k.OrganizationId == actor.OrganizationId && ids.Contains(k.Id))
             .Select(k => k.Id).ToListAsync();
+        var bindings = await database.ExternalVaultBindings.AsNoTracking()
+            .Where(b => b.OrganizationId == actor.OrganizationId && ids.Contains(b.CredentialId))
+            .ToDictionaryAsync(b => b.CredentialId);
         return credentials.Select(c => new CredentialView(c.Id, c.RelyingPartyId, c.AccountLabel,
             (CredentialState)c.State, c.CreatorId,
             isAdmin ? assignments.Where(a => a.CredentialId == c.Id).Select(a => a.MemberId).ToArray() : [actor.Id], protectedIds.Contains(c.Id),
             c.DeletionRequestedAtUnixSeconds is { } requestedAt ? DateTimeOffset.FromUnixTimeSeconds(requestedAt).AddDays(7) : null,
-            c.IsPublic))
+            c.IsPublic,
+            bindings.TryGetValue(c.Id, out var binding) ? ((ExternalVaultBindingState)binding.State).ToString().ToLowerInvariant() : "unlinked",
+            binding is not null && (ExternalVaultBindingState)binding.State == ExternalVaultBindingState.Observed))
             .ToArray();
     }
 
@@ -98,7 +104,12 @@ public sealed class OrganizationManagementService(
             c.State == (int)CredentialState.Active);
         if (!activeCredential) return false;
         if (actor.Role == (int)MemberRole.Administrator) return true;
-        if (await database.Credentials.AsNoTracking().AnyAsync(c => c.Id == credentialId && c.OrganizationId == actor.OrganizationId && c.IsPublic))
+        if (await (from c in database.Credentials.AsNoTracking()
+                   join b in database.ExternalVaultBindings.AsNoTracking() on new { c.OrganizationId, CredentialId = c.Id }
+                       equals new { b.OrganizationId, CredentialId = b.CredentialId }
+                   where c.Id == credentialId && c.OrganizationId == actor.OrganizationId && c.IsPublic &&
+                       b.State == (int)ExternalVaultBindingState.Observed
+                   select c).AnyAsync())
             return true;
         return await database.Assignments.AsNoTracking().AnyAsync(a =>
             a.OrganizationId == actor.OrganizationId && a.CredentialId == credentialId &&
@@ -118,8 +129,13 @@ public sealed class OrganizationManagementService(
                 c.OrganizationId == actor.OrganizationId && c.State == (int)CredentialState.Active && !c.IsPublic))
             .GroupBy(a => a.MemberId).Select(g => new { MemberId = g.Key, Count = g.Count() })
             .ToListAsync();
-        var publicCount = await database.Credentials.AsNoTracking().CountAsync(c =>
+        var publicCountQuery = database.Credentials.AsNoTracking().Where(c =>
             c.OrganizationId == actor.OrganizationId && c.IsPublic && c.State == (int)CredentialState.Active);
+        if (!isAdmin)
+            publicCountQuery = publicCountQuery.Where(c => database.ExternalVaultBindings.Any(b =>
+                b.OrganizationId == actor.OrganizationId && b.CredentialId == c.Id &&
+                b.State == (int)ExternalVaultBindingState.Observed));
+        var publicCount = await publicCountQuery.CountAsync();
         var result = members.Select(m => new VirtualVaultView(m.Id, m.Username,
             assigned.FirstOrDefault(a => a.MemberId == m.Id)?.Count ?? 0, false)).ToList();
         if (publicCount > 0 || isAdmin)
@@ -323,7 +339,9 @@ public sealed class OrganizationManagementService(
         return new CredentialView(credential.Id, credential.RelyingPartyId, credential.AccountLabel,
             (CredentialState)credential.State, credential.CreatorId, ids,
             await database.ProtectedPasskeys.AnyAsync(k => k.Id == credential.Id && k.OrganizationId == actor.OrganizationId),
-            IsPublic: credential.IsPublic);
+            IsPublic: credential.IsPublic,
+            ExternalBindingState: await ExternalBindingStateAsync(actor.OrganizationId, credential.Id),
+            ProviderUseReady: await ExternalBindingReadyAsync(actor.OrganizationId, credential.Id));
     }
 
     public async Task<CredentialView> SetCredentialVisibilityAsync(Guid actorId, Guid credentialId, bool isPublic)
@@ -344,7 +362,9 @@ public sealed class OrganizationManagementService(
         return new CredentialView(credential.Id, credential.RelyingPartyId, credential.AccountLabel,
             (CredentialState)credential.State, credential.CreatorId, ids,
             await database.ProtectedPasskeys.AnyAsync(k => k.Id == credential.Id && k.OrganizationId == actor.OrganizationId),
-            IsPublic: credential.IsPublic);
+            IsPublic: credential.IsPublic,
+            ExternalBindingState: await ExternalBindingStateAsync(actor.OrganizationId, credential.Id),
+            ProviderUseReady: await ExternalBindingReadyAsync(actor.OrganizationId, credential.Id));
     }
 
     public async Task<IReadOnlyList<AuditView>> ListAuditAsync(Guid actorId, int offset = 0, int limit = 100,
@@ -469,6 +489,18 @@ public sealed class OrganizationManagementService(
         Id = Guid.NewGuid(), OrganizationId = actor.OrganizationId, ActorId = actor.Id,
         TargetId = targetId, Action = action, Result = "success", OccurredAtUtc = timeProvider.GetUtcNow()
     });
+
+    private async Task<string> ExternalBindingStateAsync(Guid organizationId, Guid credentialId)
+    {
+        var state = await database.ExternalVaultBindings.AsNoTracking()
+            .Where(b => b.OrganizationId == organizationId && b.CredentialId == credentialId)
+            .Select(b => (int?)b.State).SingleOrDefaultAsync();
+        return state is null ? "unlinked" : ((ExternalVaultBindingState)state.Value).ToString().ToLowerInvariant();
+    }
+
+    private Task<bool> ExternalBindingReadyAsync(Guid organizationId, Guid credentialId) =>
+        database.ExternalVaultBindings.AsNoTracking().AnyAsync(b => b.OrganizationId == organizationId &&
+            b.CredentialId == credentialId && b.State == (int)ExternalVaultBindingState.Observed);
 
     private static EmployeeView View(MemberRow member) => new(member.Id, member.Username,
         (MemberRole)member.Role, (MemberState)member.State, member.MustChangePassword);

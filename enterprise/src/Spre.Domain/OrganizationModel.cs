@@ -3,6 +3,12 @@ namespace Spre.Domain;
 public enum MemberRole { Employee, Administrator }
 public enum MemberState { Invited, Active, Suspended, Removed }
 public enum CredentialState { Pending, Active, Disabled, Quarantined, PendingDeletion, Deleted }
+/// <summary>
+/// Non-secret observation state for a native Bitwarden organization cipher.
+/// This is deliberately not a provider-revocation state: SPR cannot remove a
+/// passkey from Microsoft/PlayStation or erase an employee's offline cache.
+/// </summary>
+public enum ExternalVaultBindingState { Pending, Observed, Stale, Revoked, Failed }
 public enum ManagedAction { ViewAssigned, UseAssigned, Register, ViewOrganization, ManageMembers, ManageAssignments, ManageCredentials }
 
 public sealed record Member(Guid Id, Guid OrganizationId, string Username, MemberRole Role, MemberState State);

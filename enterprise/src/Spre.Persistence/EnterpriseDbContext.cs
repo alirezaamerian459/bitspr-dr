@@ -19,6 +19,7 @@ public sealed class EnterpriseDbContext(DbContextOptions<EnterpriseDbContext> op
     public DbSet<MemberPermissionRow> MemberPermissions => Set<MemberPermissionRow>();
     public DbSet<ProtectedPasskeyRow> ProtectedPasskeys => Set<ProtectedPasskeyRow>();
     public DbSet<ManagedOperationRow> ManagedOperations => Set<ManagedOperationRow>();
+    public DbSet<ExternalVaultBindingRow> ExternalVaultBindings => Set<ExternalVaultBindingRow>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -43,7 +44,9 @@ public sealed class EnterpriseDbContext(DbContextOptions<EnterpriseDbContext> op
             e.HasAlternateKey(x => new { x.OrganizationId, x.Id });
             e.Property(x => x.RelyingPartyId).HasMaxLength(253).IsRequired();
             e.Property(x => x.AccountLabel).HasMaxLength(320).IsRequired();
+            e.Property(x => x.WebAuthnCredentialId).HasMaxLength(512);
             e.HasIndex(x => new { x.OrganizationId, x.RelyingPartyId });
+            e.HasIndex(x => new { x.OrganizationId, x.WebAuthnCredentialId }).IsUnique();
             e.HasOne<OrganizationRow>().WithMany().HasForeignKey(x => x.OrganizationId)
                 .OnDelete(DeleteBehavior.Restrict);
             e.HasOne<MemberRow>().WithMany()
@@ -155,6 +158,20 @@ public sealed class EnterpriseDbContext(DbContextOptions<EnterpriseDbContext> op
             e.HasOne<DeviceRow>().WithMany().HasForeignKey(x => new { x.OrganizationId, x.MemberId, x.DeviceId })
                 .HasPrincipalKey(x => new { x.OrganizationId, x.MemberId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         });
+        model.Entity<ExternalVaultBindingRow>(e =>
+        {
+            e.HasKey(x => x.CredentialId);
+            e.Property(x => x.ProviderOrigin).HasMaxLength(512).IsRequired();
+            e.Property(x => x.BitwardenOrganizationId).HasMaxLength(128).IsRequired();
+            e.Property(x => x.BitwardenCollectionId).HasMaxLength(128).IsRequired();
+            e.Property(x => x.BitwardenCipherId).HasMaxLength(128).IsRequired();
+            e.Property(x => x.LastErrorCode).HasMaxLength(80);
+            e.HasIndex(x => new { x.OrganizationId, x.BitwardenOrganizationId, x.BitwardenCipherId }).IsUnique();
+            e.HasOne<CredentialRow>().WithMany()
+                .HasForeignKey(x => new { x.OrganizationId, x.CredentialId })
+                .HasPrincipalKey(x => new { x.OrganizationId, x.Id })
+                .OnDelete(DeleteBehavior.Restrict);
+        });
     }
 }
 
@@ -183,6 +200,8 @@ public sealed class CredentialRow
     public Guid CreatorId { get; set; }
     public required string RelyingPartyId { get; set; }
     public required string AccountLabel { get; set; }
+    /// <summary>Public WebAuthn credential identifier observed from native Bitwarden.</summary>
+    public string? WebAuthnCredentialId { get; set; }
     public int State { get; set; }
     /// <summary>
     /// Places this metadata record in the company public vault. This grants
@@ -191,6 +210,23 @@ public sealed class CredentialRow
     /// </summary>
     public bool IsPublic { get; set; }
     public long? DeletionRequestedAtUnixSeconds { get; set; }
+}
+
+/// <summary>
+/// Opaque references to a native Bitwarden organization cipher. No encrypted
+/// cipher payload, vault key or provider private key is stored by SPR.
+/// </summary>
+public sealed class ExternalVaultBindingRow
+{
+    public Guid CredentialId { get; set; }
+    public Guid OrganizationId { get; set; }
+    public required string ProviderOrigin { get; set; }
+    public required string BitwardenOrganizationId { get; set; }
+    public required string BitwardenCollectionId { get; set; }
+    public required string BitwardenCipherId { get; set; }
+    public int State { get; set; }
+    public long LastObservedAtUnixSeconds { get; set; }
+    public string? LastErrorCode { get; set; }
 }
 
 public sealed class AssignmentRow

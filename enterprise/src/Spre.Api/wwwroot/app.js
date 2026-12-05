@@ -363,11 +363,17 @@ function credentialsPage() {
   next.disabled = state.credentials.length < 50 || state.credentialOffset >= 1000000;
   const list = state.credentials.map(credential => element("section", { class: "card slim credential" },
     element("div", {}, text("strong", credential.accountLabel), text("small", credential.relyingPartyId),
-      credential.isPublic ? text("small", "Company public vault · visible to all active employees") : null,
+      credential.isPublic ? text("small", credential.providerUseReady ?
+        "Company public vault · native Bitwarden organization binding observed" :
+        "Company public vault · metadata only until native organization sync is observed") : null,
+      credential.isPublic && !credential.providerUseReady ?
+        text("small", "Move the native cipher into the approved Bitwarden organization collection, then use it once to reconcile access.", "hint") : null,
       text("small", credential.hasProtectedKey ?
         (credential.state === 0 ? "Protected central key · provider registration pending verification" :
           "Protected central key · website registration unverified") :
         "Native Bitwarden credential · SPR stores ownership metadata only"),
+      !credential.hasProtectedKey && credential.externalBindingState && credential.externalBindingState !== "unlinked" ?
+        text("small", `External vault link: ${credential.externalBindingState}`) : null,
       element("div", { class: "status-line" }, pill(["Pending", "Active", "Disabled", "Quarantined", "Pending deletion", "Deleted"][credential.state]))),
     state.me.role === 1 ? element("div", { class: "actions" },
       button("Assignments", () => assignmentModal(credential), "btn small"),
@@ -387,7 +393,7 @@ function credentialsPage() {
     state.credentialAssignee || state.credentialPublicOnly ? element("div", { class: "notice" }, state.credentialPublicOnly ? "Showing the company public vault. " : "Showing one employee's vault. ", button("Show all permitted records", () => {
       state.credentialAssignee = null; state.credentialPublicOnly = false; state.credentialOffset = 0; task(refresh, "Passkeys refreshed.");
     }, "btn small")) : null,
-    element("div", { class: "notice" }, "Native Bitwarden records keep signing keys in Bitwarden's encrypted vault; SPR stores ownership metadata and applies company access checks. Experimental central keys require a separate approved-authenticator operation and provider compatibility review."),
+    element("div", { class: "notice" }, "Native Bitwarden records keep signing keys in Bitwarden's encrypted vault. SPR stores ownership metadata and opaque organization-link observations, then applies company access checks. Removing SPR access does not revoke a provider passkey or erase an offline Bitwarden cache."),
     ...list, list.length ? null : element("section", { class: "card empty" }, "No company passkeys are connected yet."));
 }
 function vaultsPage() {
@@ -657,7 +663,7 @@ function changeCredentialState(credential, newState, providerVerified = false) {
 function changeCredentialVisibility(credential) {
   const next = !credential.isPublic;
   const description = next ?
-    `${credential.accountLabel} will appear in the company public vault for every active employee. This shares metadata and authorization only; each employee still needs a native Bitwarden credential for the account.` :
+    `${credential.accountLabel} will appear in the company public vault. Actual shared use requires the native Bitwarden cipher to be in the approved organization collection; SPR never copies its private key.` :
     `${credential.accountLabel} will leave the company public vault and return to explicit employee assignments. Existing provider credentials are unchanged.`;
   confirmAction(next ? "Add to public vault" : "Remove from public vault", description,
     async currentPassword => { await api(`/credentials/${credential.id}/visibility`, "PATCH", { isPublic: next, currentPassword }); await refresh(); },
