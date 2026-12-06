@@ -39,15 +39,22 @@ public sealed class CredentialTransferService(
         if (credentialIds.Count > 1000 || destinationIds.Count > 1000 || credentialIds.Count * destinationIds.Count > 1000)
             throw new ArgumentException("The transfer is limited to 1,000 credential copies.");
 
-        // A pending or verified native copy is already usable or in progress. Rejecting
-        // the duplicate request keeps retries idempotent and prevents duplicate vault items.
-        var duplicateExists = await database.CredentialTransferItems.AsNoTracking().AnyAsync(i =>
-            i.OrganizationId == actor.OrganizationId && credentialIds.Contains(i.CredentialId) &&
-            destinationIds.Contains(i.DestinationMemberId) &&
-            (i.State == (int)CredentialTransferItemState.Pending ||
-             i.State == (int)CredentialTransferItemState.Verified));
-        if (duplicateExists)
+        var requestedPairs = credentialIds.SelectMany(credentialId => destinationIds,
+            (credentialId, destinationId) => new TransferPair(credentialId, destinationId)).ToArray();
+        var existingPairs = await database.CredentialTransferItems.AsNoTracking()
+            .Where(i => i.OrganizationId == actor.OrganizationId && credentialIds.Contains(i.CredentialId) &&
+                destinationIds.Contains(i.DestinationMemberId) &&
+                (i.State == (int)CredentialTransferItemState.Pending ||
+                 i.State == (int)CredentialTransferItemState.Verified))
+            .Select(i => new TransferPair(i.CredentialId, i.DestinationMemberId)).ToArrayAsync();
+        if (existingPairs.Length > 0 && kind != CredentialTransferKind.PublicVaultCopy)
             throw new InvalidOperationException("A native copy is already pending or verified for this destination.");
+        var existingSet = existingPairs.ToHashSet();
+        var transferPairs = kind == CredentialTransferKind.PublicVaultCopy
+            ? requestedPairs.Where(pair => !existingSet.Contains(pair)).ToArray()
+            : requestedPairs;
+        if (transferPairs.Length == 0)
+            throw new InvalidOperationException("All eligible Public Vault destinations already have a pending or verified copy.");
 
         var now = clock.GetUtcNow();
         var transfer = new CredentialTransferRow
@@ -56,16 +63,15 @@ public sealed class CredentialTransferService(
             InitiatedByMemberId = actor.Id, SourceMemberId = sourceMemberId,
             DestinationMemberId = kind == CredentialTransferKind.PublicVaultCopy ? null : destinationIds.Single(),
             Kind = (int)kind, State = (int)CredentialTransferState.AwaitingImport,
-            RequestedCount = credentialIds.Count * destinationIds.Count,
+            RequestedCount = transferPairs.Length,
             CreatedAtUnixSeconds = now.ToUnixTimeSeconds()
         };
         database.CredentialTransfers.Add(transfer);
-        foreach (var credentialId in credentialIds)
-        foreach (var destinationId in destinationIds)
+        foreach (var pair in transferPairs)
             database.CredentialTransferItems.Add(new CredentialTransferItemRow
             {
                 TransferId = transfer.Id, OrganizationId = actor.OrganizationId,
-                CredentialId = credentialId, DestinationMemberId = destinationId,
+                CredentialId = pair.CredentialId, DestinationMemberId = pair.DestinationMemberId,
                 State = (int)CredentialTransferItemState.Pending
             });
 
@@ -200,4 +206,6 @@ public sealed class CredentialTransferService(
         await database.Members.SingleOrDefaultAsync(m => m.Id == id && m.Role == (int)MemberRole.Administrator &&
             m.State == (int)MemberState.Active && !m.MustChangePassword)
         ?? throw new UnauthorizedAccessException();
+
+    private readonly record struct TransferPair(Guid CredentialId, Guid DestinationMemberId);
 }

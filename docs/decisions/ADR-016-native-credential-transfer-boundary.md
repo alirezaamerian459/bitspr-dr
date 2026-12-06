@@ -51,7 +51,7 @@ The selected design automates the coordination that SPR can authorize while pres
 
 ## Verification
 
-- Application checks: 75 assertions passed.
+- Application checks: 76 assertions passed.
 - Managed transfer checks: 35 assertions passed.
 - Migration checks: 6 assertions passed.
 - API build: 0 warnings and 0 errors.

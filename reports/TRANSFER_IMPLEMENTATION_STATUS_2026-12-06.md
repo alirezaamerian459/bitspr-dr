@@ -1,7 +1,7 @@
 # SPR Enterprise — Credential Transfer Implementation Status
 
 **Date:** 2026-12-06  
-**Local Git checkpoint:** `cd13afd`
+**Local Git checkpoint before this update:** `cd13afd`
 
 ## Automation update
 
@@ -21,6 +21,7 @@ SPR deliberately does not treat metadata as a usable passkey. A destination rece
 - Selected-credential transfer preparation.
 - Full employee-vault copy coordination.
 - Public Vault distribution coordination.
+- Incremental Public Vault retries that target only credential/destination pairs not already pending or verified.
 - Administrator-only transfer preparation, inspection, listing and cancellation.
 - Pending and verified transfer states.
 - Source assignment retention after copying.
@@ -39,7 +40,7 @@ All checks were run with the repository-pinned `.local/dotnet10` SDK:
 | Check | Result |
 |---|---|
 | Managed transfer authorization checks | **PASSED — 35 assertions** |
-| Application checks | **PASSED — 75 assertions** |
+| Application checks | **PASSED — 76 assertions** |
 | Migration checks | **PASSED — 6 assertions** |
 | SPR API build | **PASSED — 0 warnings, 0 errors** |
 | Dashboard JavaScript syntax check | **PASSED** |
@@ -53,6 +54,7 @@ The managed synthetic proof verified that:
 5. An unassigned employee remains denied.
 
 The application suite also verifies duplicate-copy rejection and CEO administrator destination support.
+It also verifies that a Public Vault retry creates only the newly eligible employee's missing item.
 
 This is a synthetic relying-party result. It does not prove that Microsoft, PlayStation or another provider accepts a copied credential.
 

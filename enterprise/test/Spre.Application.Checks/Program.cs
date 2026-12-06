@@ -278,6 +278,15 @@ Check(await db.Credentials.Where(c => c.Id == publicCredentialId).Select(c => c.
     "public copy creates per-employee pending native copy items");
 Check(await management.CanUseCredentialAsync(copyDestinationId, publicCredentialId) == false,
     "public copy does not grant use before native observation");
+var newlyEligibleId = Guid.NewGuid();
+db.Members.Add(new MemberRow { Id = newlyEligibleId, OrganizationId = orgId, Username = "public-new-employee",
+    PasswordHash = "synthetic-hash", Role = (int)MemberRole.Employee, State = (int)MemberState.Active });
+await db.SaveChangesAsync();
+var incrementalPublic = await transfers.PrepareAsync(ceoId, CredentialTransferKind.PublicVaultCopy,
+    null, null, [publicCredentialId]);
+Check(incrementalPublic.Items.Count == 1 && incrementalPublic.Items[0].DestinationMemberId == newlyEligibleId,
+    "public copy retry targets only a newly eligible destination");
+await transfers.CancelAsync(ceoId, incrementalPublic.Id);
 await transfers.CancelAsync(ceoId, publicTransfer.Id);
 Check((await transfers.GetAsync(ceoId, publicTransfer.Id)).State == CredentialTransferState.Cancelled,
     "public copy cancellation leaves provider credentials untouched");
@@ -287,7 +296,7 @@ db.Audit.Add(new AuditRow { Id = oldAuditId, OrganizationId = orgId, ActorId = c
 await db.SaveChangesAsync();
 Check(await AuditRetentionHostedService.PurgeBatchAsync(db, DateTimeOffset.UtcNow, 30) == 1 &&
     !await db.Audit.AnyAsync(a => a.Id == oldAuditId), "opt-in audit retention purges only expired rows");
-Console.WriteLine("SPRE application checks passed (75 assertions).");
+Console.WriteLine("SPRE application checks passed (76 assertions).");
 
 static void Check(bool condition, string name)
 {

@@ -1,7 +1,7 @@
 # SPR Enterprise — Full Prompt Implementation Report
 
 Date: 2026-12-06  
-Local Git checkpoint: `cd13afd feat(enterprise): coordinate native passkey copy workflow`
+Local Git checkpoint before this update: `cd13afd feat(enterprise): coordinate native passkey copy workflow`
 
 ## Executive result
 
@@ -64,7 +64,7 @@ All commands used the repository-pinned `.local/dotnet10` SDK where applicable.
 | Check | Result |
 |---|---|
 | SPR API build | PASSED — 0 warnings/errors |
-| Application checks | PASSED — 75 assertions |
+| Application checks | PASSED — 76 assertions |
 | Managed credential checks | PASSED — 35 assertions |
 | Migration checks | PASSED — 6 assertions |
 | Domain checks | PASSED — 12 assertions |
