@@ -9,6 +9,10 @@ public enum CredentialState { Pending, Active, Disabled, Quarantined, PendingDel
 /// passkey from Microsoft/PlayStation or erase an employee's offline cache.
 /// </summary>
 public enum ExternalVaultBindingState { Pending, Observed, Stale, Revoked, Failed }
+/// <summary>Safe coordination states for a native Bitwarden export/import copy.</summary>
+public enum CredentialTransferKind { IndividualCopy, SelectedCopy, FullVaultCopy, PublicVaultCopy }
+public enum CredentialTransferState { AwaitingImport, PartiallyVerified, Verified, Cancelled, Failed }
+public enum CredentialTransferItemState { Pending, Verified, Failed, Skipped }
 public enum ManagedAction { ViewAssigned, UseAssigned, Register, ViewOrganization, ManageMembers, ManageAssignments, ManageCredentials }
 
 public sealed record Member(Guid Id, Guid OrganizationId, string Username, MemberRole Role, MemberState State);

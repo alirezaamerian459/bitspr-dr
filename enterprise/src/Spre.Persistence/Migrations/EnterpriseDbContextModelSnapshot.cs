@@ -117,6 +117,86 @@ namespace Spre.Persistence.Migrations
                     b.ToTable("Credentials");
                 });
 
+            modelBuilder.Entity("Spre.Persistence.CredentialTransferItemRow", b =>
+                {
+                    b.Property<Guid>("TransferId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("CredentialId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("DestinationMemberId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LastErrorCode")
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("State")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("VerifiedAtUnixSeconds")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("TransferId", "CredentialId", "DestinationMemberId");
+
+                    b.HasIndex("OrganizationId", "DestinationMemberId");
+
+                    b.HasIndex("OrganizationId", "CredentialId", "DestinationMemberId", "State");
+
+                    b.ToTable("CredentialTransferItems");
+                });
+
+            modelBuilder.Entity("Spre.Persistence.CredentialTransferRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("CompletedAtUnixSeconds")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("CreatedAtUnixSeconds")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid?>("DestinationMemberId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("InitiatedByMemberId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("LastErrorCode")
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("RequestedCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid?>("SourceMemberId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("State")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("VerifiedCount")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId", "State", "CreatedAtUnixSeconds");
+
+                    b.ToTable("CredentialTransfers");
+                });
+
             modelBuilder.Entity("Spre.Persistence.DeviceCeremonyRow", b =>
                 {
                     b.Property<Guid>("Id")
@@ -251,6 +331,54 @@ namespace Spre.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("ExternalVaultBindings");
+                });
+
+            modelBuilder.Entity("Spre.Persistence.ExternalVaultCopyBindingRow", b =>
+                {
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("CredentialId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("MemberId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("BitwardenCipherId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("BitwardenCollectionId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("BitwardenOrganizationId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LastErrorCode")
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("LastObservedAtUnixSeconds")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ProviderOrigin")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("State")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("OrganizationId", "CredentialId", "MemberId");
+
+                    b.HasIndex("OrganizationId", "MemberId", "State");
+
+                    b.ToTable("ExternalVaultCopyBindings");
                 });
 
             modelBuilder.Entity("Spre.Persistence.LoginChallengeRow", b =>
@@ -617,6 +745,38 @@ namespace Spre.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Spre.Persistence.CredentialTransferItemRow", b =>
+                {
+                    b.HasOne("Spre.Persistence.CredentialTransferRow", null)
+                        .WithMany()
+                        .HasForeignKey("TransferId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Spre.Persistence.CredentialRow", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "CredentialId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Spre.Persistence.MemberRow", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "DestinationMemberId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Spre.Persistence.CredentialTransferRow", b =>
+                {
+                    b.HasOne("Spre.Persistence.OrganizationRow", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Spre.Persistence.DeviceCeremonyRow", b =>
                 {
                     b.HasOne("Spre.Persistence.MemberRow", null)
@@ -642,6 +802,23 @@ namespace Spre.Persistence.Migrations
                     b.HasOne("Spre.Persistence.CredentialRow", null)
                         .WithMany()
                         .HasForeignKey("OrganizationId", "CredentialId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Spre.Persistence.ExternalVaultCopyBindingRow", b =>
+                {
+                    b.HasOne("Spre.Persistence.CredentialRow", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "CredentialId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Spre.Persistence.MemberRow", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "MemberId")
                         .HasPrincipalKey("OrganizationId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();

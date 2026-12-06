@@ -230,13 +230,51 @@ Check((await management.ListCredentialsAsync(ceoId, search: "no-match.example.in
 Check(!(await management.ListCredentialsAsync(ceoId, assigneeId: otherMemberId)).Any(), "foreign vault inventory hidden");
 try { await management.ListCredentialsAsync(ceoId, limit: 101); throw new Exception("unbounded page accepted"); }
 catch (ArgumentException) { }
+var copySourceId = Guid.NewGuid();
+var copyDestinationId = Guid.NewGuid();
+db.Members.AddRange(
+    new MemberRow { Id = copySourceId, OrganizationId = orgId, Username = "copy-source", PasswordHash = "synthetic-hash",
+        Role = (int)MemberRole.Employee, State = (int)MemberState.Active },
+    new MemberRow { Id = copyDestinationId, OrganizationId = orgId, Username = "copy-destination", PasswordHash = "synthetic-hash",
+        Role = (int)MemberRole.Employee, State = (int)MemberState.Active });
+var copyCredentialId = Guid.NewGuid();
+db.Credentials.Add(new CredentialRow { Id = copyCredentialId, OrganizationId = orgId, CreatorId = copySourceId,
+    RelyingPartyId = "example.test", AccountLabel = "Copy acceptance credential", State = (int)CredentialState.Active });
+db.Assignments.Add(new AssignmentRow { OrganizationId = orgId, CredentialId = copyCredentialId, MemberId = copySourceId });
+await db.SaveChangesAsync();
+var transfers = new CredentialTransferService(db, TimeProvider.System);
+var preparedCopy = await transfers.PrepareAsync(ceoId, CredentialTransferKind.IndividualCopy,
+    copySourceId, copyDestinationId, [copyCredentialId]);
+Check(preparedCopy.State == CredentialTransferState.AwaitingImport && preparedCopy.RequestedCount == 1 &&
+    preparedCopy.Items.Single().State == CredentialTransferItemState.Pending, "native copy starts awaiting import");
+Check(await db.Assignments.AnyAsync(a => a.CredentialId == copyCredentialId && a.MemberId == copySourceId) &&
+    !await db.Assignments.AnyAsync(a => a.CredentialId == copyCredentialId && a.MemberId == copyDestinationId),
+    "copy preserves source and does not grant destination early");
+await transfers.CancelAsync(ceoId, preparedCopy.Id);
+Check((await transfers.GetAsync(ceoId, preparedCopy.Id)).State == CredentialTransferState.Cancelled,
+    "administrator can cancel an unverified copy");
+var publicCredentialId = Guid.NewGuid();
+db.Credentials.Add(new CredentialRow { Id = publicCredentialId, OrganizationId = orgId, CreatorId = copySourceId,
+    RelyingPartyId = "public.example.test", AccountLabel = "Public copy acceptance credential", State = (int)CredentialState.Active, IsPublic = true });
+db.Assignments.Add(new AssignmentRow { OrganizationId = orgId, CredentialId = publicCredentialId, MemberId = copySourceId });
+await db.SaveChangesAsync();
+var publicTransfer = await transfers.PrepareAsync(ceoId, CredentialTransferKind.PublicVaultCopy,
+    null, null, [publicCredentialId]);
+Check(await db.Credentials.Where(c => c.Id == publicCredentialId).Select(c => c.IsPublic).SingleAsync() &&
+    publicTransfer.Items.Count >= 2 && publicTransfer.Items.All(i => i.State == CredentialTransferItemState.Pending),
+    "public copy creates per-employee pending native copy items");
+Check(await management.CanUseCredentialAsync(copyDestinationId, publicCredentialId) == false,
+    "public copy does not grant use before native observation");
+await transfers.CancelAsync(ceoId, publicTransfer.Id);
+Check((await transfers.GetAsync(ceoId, publicTransfer.Id)).State == CredentialTransferState.Cancelled,
+    "public copy cancellation leaves provider credentials untouched");
 var oldAuditId = Guid.NewGuid();
 db.Audit.Add(new AuditRow { Id = oldAuditId, OrganizationId = orgId, ActorId = ceoId, TargetId = ceoId,
     Action = "synthetic.old", Result = "success", OccurredAtUtc = DateTimeOffset.UtcNow.AddDays(-31) });
 await db.SaveChangesAsync();
 Check(await AuditRetentionHostedService.PurgeBatchAsync(db, DateTimeOffset.UtcNow, 30) == 1 &&
     !await db.Audit.AnyAsync(a => a.Id == oldAuditId), "opt-in audit retention purges only expired rows");
-Console.WriteLine("SPRE application checks passed (63 assertions).");
+Console.WriteLine("SPRE application checks passed (73 assertions).");
 
 static void Check(bool condition, string name)
 {

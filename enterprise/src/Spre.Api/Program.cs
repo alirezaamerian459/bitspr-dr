@@ -108,6 +108,7 @@ builder.Services.AddScoped<MfaService>();
 builder.Services.AddScoped<DeviceService>();
 builder.Services.AddScoped<WindowsHelloLoginService>();
 builder.Services.AddScoped<ManagedCredentialService>();
+builder.Services.AddScoped<CredentialTransferService>();
 builder.Services.AddScoped<ManagedPolicyService>();
 builder.Services.AddSingleton(new AuditRetentionPolicy(auditRetentionDays));
 builder.Services.AddHostedService<AuditRetentionHostedService>();
@@ -453,6 +454,62 @@ app.MapPost("/api/v1/credentials/{id:guid}/transfer", async (HttpContext context
     catch (ArgumentException) { return Results.BadRequest(new { error = "invalid_input" }); }
 });
 
+// Native transfer coordination. SPR never receives or exports a Bitwarden
+// vault file; employees complete the encrypted native export/import themselves.
+app.MapPost("/api/v1/transfers", async (HttpContext context, CredentialTransferRequest request,
+    SessionService sessions, OrganizationManagementService management, CredentialTransferService transfers) =>
+{
+    var actor = await ResolveActor(context, sessions);
+    if (actor is null) return Results.Unauthorized();
+    if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+    if (!await management.VerifyAdministratorPasswordAsync(actor.Id, request.CurrentPassword))
+        return Results.BadRequest(new { error = "invalid_password" });
+    if (!Enum.TryParse<CredentialTransferKind>(request.Kind, true, out var kind))
+        return Results.BadRequest(new { error = "invalid_kind" });
+    try
+    {
+        return Results.Ok(await transfers.PrepareAsync(actor.Id, kind, request.SourceMemberId,
+            request.DestinationMemberId, request.CredentialIds));
+    }
+    catch (KeyNotFoundException) { return Results.NotFound(); }
+    catch (InvalidOperationException error) { return Results.Conflict(new { error = error.Message }); }
+    catch (ArgumentException) { return Results.BadRequest(new { error = "invalid_input" }); }
+});
+
+app.MapGet("/api/v1/transfers", async (HttpContext context, int? offset, int? limit,
+    SessionService sessions, CredentialTransferService transfers) =>
+{
+    var actor = await ResolveActor(context, sessions);
+    if (actor is null) return Results.Unauthorized();
+    if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+    try { return Results.Ok(await transfers.ListAsync(actor.Id, offset ?? 0, limit ?? 50)); }
+    catch (ArgumentException) { return Results.BadRequest(new { error = "invalid_input" }); }
+});
+
+app.MapGet("/api/v1/transfers/{id:guid}", async (HttpContext context, Guid id,
+    SessionService sessions, CredentialTransferService transfers) =>
+{
+    var actor = await ResolveActor(context, sessions);
+    if (actor is null) return Results.Unauthorized();
+    if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+    try { return Results.Ok(await transfers.GetAsync(actor.Id, id)); }
+    catch (KeyNotFoundException) { return Results.NotFound(); }
+});
+
+app.MapPost("/api/v1/transfers/{id:guid}/cancel", async (HttpContext context, Guid id,
+    AdminPasswordRequest request, SessionService sessions, OrganizationManagementService management,
+    CredentialTransferService transfers) =>
+{
+    var actor = await ResolveActor(context, sessions);
+    if (actor is null) return Results.Unauthorized();
+    if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+    if (!await management.VerifyAdministratorPasswordAsync(actor.Id, request.CurrentPassword))
+        return Results.BadRequest(new { error = "invalid_password" });
+    try { await transfers.CancelAsync(actor.Id, id); return Results.NoContent(); }
+    catch (KeyNotFoundException) { return Results.NotFound(); }
+    catch (InvalidOperationException) { return Results.Conflict(new { error = "closed_transfer" }); }
+});
+
 app.MapPatch("/api/v1/credentials/{id:guid}/state", async (HttpContext context, Guid id,
     ChangeCredentialStateRequest request, SessionService sessions, OrganizationManagementService management) =>
 {
@@ -631,4 +688,6 @@ internal sealed record ChangeCredentialVisibilityRequest(bool IsPublic, string C
 internal sealed record AssignmentRequest(bool Assigned, string CurrentPassword);
 internal sealed record ReplaceAssignmentsRequest(Guid[] ExpectedMemberIds, Guid[] MemberIds, string CurrentPassword);
 internal sealed record TransferAssignmentRequest(Guid FromMemberId, Guid ToMemberId, string CurrentPassword);
+internal sealed record CredentialTransferRequest(string Kind, Guid? SourceMemberId, Guid? DestinationMemberId,
+    Guid[]? CredentialIds, string CurrentPassword);
 internal sealed record AdminPasswordRequest(string CurrentPassword);

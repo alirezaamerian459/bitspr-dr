@@ -104,16 +104,28 @@ public sealed class OrganizationManagementService(
             c.State == (int)CredentialState.Active);
         if (!activeCredential) return false;
         if (actor.Role == (int)MemberRole.Administrator) return true;
+        var explicitlyAssigned = await database.Assignments.AsNoTracking().AnyAsync(a =>
+            a.OrganizationId == actor.OrganizationId && a.CredentialId == credentialId && a.MemberId == actor.Id);
+        if (explicitlyAssigned) return true;
         if (await (from c in database.Credentials.AsNoTracking()
                    join b in database.ExternalVaultBindings.AsNoTracking() on new { c.OrganizationId, CredentialId = c.Id }
                        equals new { b.OrganizationId, CredentialId = b.CredentialId }
                    where c.Id == credentialId && c.OrganizationId == actor.OrganizationId && c.IsPublic &&
-                       b.State == (int)ExternalVaultBindingState.Observed
+                       b.State == (int)ExternalVaultBindingState.Observed &&
+                       !database.CredentialTransferItems.Any(i => i.OrganizationId == actor.OrganizationId &&
+                           i.CredentialId == credentialId && (i.State == (int)CredentialTransferItemState.Pending ||
+                               i.State == (int)CredentialTransferItemState.Verified))
                    select c).AnyAsync())
             return true;
-        return await database.Assignments.AsNoTracking().AnyAsync(a =>
-            a.OrganizationId == actor.OrganizationId && a.CredentialId == credentialId &&
-            a.MemberId == actor.Id);
+        return await (from c in database.Credentials.AsNoTracking()
+                      join b in database.ExternalVaultCopyBindings.AsNoTracking() on new { c.OrganizationId, CredentialId = c.Id }
+                          equals new { b.OrganizationId, CredentialId = b.CredentialId }
+                      where c.Id == credentialId && c.OrganizationId == actor.OrganizationId && c.IsPublic &&
+                          b.MemberId == actor.Id && b.State == (int)ExternalVaultBindingState.Observed &&
+                          database.CredentialTransferItems.Any(i => i.OrganizationId == actor.OrganizationId &&
+                              i.CredentialId == credentialId && i.DestinationMemberId == actor.Id &&
+                              i.State == (int)CredentialTransferItemState.Verified)
+                      select c).AnyAsync();
     }
 
     public async Task<IReadOnlyList<VirtualVaultView>> ListVirtualVaultsAsync(Guid actorId)
@@ -132,9 +144,19 @@ public sealed class OrganizationManagementService(
         var publicCountQuery = database.Credentials.AsNoTracking().Where(c =>
             c.OrganizationId == actor.OrganizationId && c.IsPublic && c.State == (int)CredentialState.Active);
         if (!isAdmin)
-            publicCountQuery = publicCountQuery.Where(c => database.ExternalVaultBindings.Any(b =>
-                b.OrganizationId == actor.OrganizationId && b.CredentialId == c.Id &&
-                b.State == (int)ExternalVaultBindingState.Observed));
+            publicCountQuery = publicCountQuery.Where(c =>
+                database.Assignments.Any(a => a.OrganizationId == actor.OrganizationId &&
+                    a.CredentialId == c.Id && a.MemberId == actor.Id) ||
+                (!database.CredentialTransferItems.Any(i => i.OrganizationId == actor.OrganizationId &&
+                    i.CredentialId == c.Id && (i.State == (int)CredentialTransferItemState.Pending ||
+                        i.State == (int)CredentialTransferItemState.Verified)) &&
+                 database.ExternalVaultBindings.Any(b => b.OrganizationId == actor.OrganizationId &&
+                    b.CredentialId == c.Id && b.State == (int)ExternalVaultBindingState.Observed)) ||
+                (database.CredentialTransferItems.Any(i => i.OrganizationId == actor.OrganizationId &&
+                    i.CredentialId == c.Id && i.DestinationMemberId == actor.Id &&
+                    i.State == (int)CredentialTransferItemState.Verified) &&
+                 database.ExternalVaultCopyBindings.Any(b => b.OrganizationId == actor.OrganizationId &&
+                    b.CredentialId == c.Id && b.MemberId == actor.Id && b.State == (int)ExternalVaultBindingState.Observed)));
         var publicCount = await publicCountQuery.CountAsync();
         var result = members.Select(m => new VirtualVaultView(m.Id, m.Username,
             assigned.FirstOrDefault(a => a.MemberId == m.Id)?.Count ?? 0, false)).ToList();

@@ -20,6 +20,9 @@ public sealed class EnterpriseDbContext(DbContextOptions<EnterpriseDbContext> op
     public DbSet<ProtectedPasskeyRow> ProtectedPasskeys => Set<ProtectedPasskeyRow>();
     public DbSet<ManagedOperationRow> ManagedOperations => Set<ManagedOperationRow>();
     public DbSet<ExternalVaultBindingRow> ExternalVaultBindings => Set<ExternalVaultBindingRow>();
+    public DbSet<ExternalVaultCopyBindingRow> ExternalVaultCopyBindings => Set<ExternalVaultCopyBindingRow>();
+    public DbSet<CredentialTransferRow> CredentialTransfers => Set<CredentialTransferRow>();
+    public DbSet<CredentialTransferItemRow> CredentialTransferItems => Set<CredentialTransferItemRow>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -172,6 +175,49 @@ public sealed class EnterpriseDbContext(DbContextOptions<EnterpriseDbContext> op
                 .HasPrincipalKey(x => new { x.OrganizationId, x.Id })
                 .OnDelete(DeleteBehavior.Restrict);
         });
+        model.Entity<ExternalVaultCopyBindingRow>(e =>
+        {
+            e.HasKey(x => new { x.OrganizationId, x.CredentialId, x.MemberId });
+            e.Property(x => x.ProviderOrigin).HasMaxLength(512).IsRequired();
+            e.Property(x => x.BitwardenOrganizationId).HasMaxLength(128).IsRequired();
+            e.Property(x => x.BitwardenCollectionId).HasMaxLength(128).IsRequired();
+            e.Property(x => x.BitwardenCipherId).HasMaxLength(128).IsRequired();
+            e.Property(x => x.LastErrorCode).HasMaxLength(80);
+            e.HasIndex(x => new { x.OrganizationId, x.MemberId, x.State });
+            e.HasOne<CredentialRow>().WithMany()
+                .HasForeignKey(x => new { x.OrganizationId, x.CredentialId })
+                .HasPrincipalKey(x => new { x.OrganizationId, x.Id })
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<MemberRow>().WithMany()
+                .HasForeignKey(x => new { x.OrganizationId, x.MemberId })
+                .HasPrincipalKey(x => new { x.OrganizationId, x.Id })
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<CredentialTransferRow>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.LastErrorCode).HasMaxLength(80);
+            e.HasIndex(x => new { x.OrganizationId, x.State, x.CreatedAtUnixSeconds });
+            e.HasOne<OrganizationRow>().WithMany().HasForeignKey(x => x.OrganizationId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<CredentialTransferItemRow>(e =>
+        {
+            e.HasKey(x => new { x.TransferId, x.CredentialId, x.DestinationMemberId });
+            e.Property(x => x.LastErrorCode).HasMaxLength(80);
+            e.HasIndex(x => new { x.OrganizationId, x.CredentialId, x.DestinationMemberId, x.State });
+            e.HasOne<CredentialTransferRow>().WithMany()
+                .HasForeignKey(x => x.TransferId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<CredentialRow>().WithMany()
+                .HasForeignKey(x => new { x.OrganizationId, x.CredentialId })
+                .HasPrincipalKey(x => new { x.OrganizationId, x.Id })
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<MemberRow>().WithMany()
+                .HasForeignKey(x => new { x.OrganizationId, x.DestinationMemberId })
+                .HasPrincipalKey(x => new { x.OrganizationId, x.Id })
+                .OnDelete(DeleteBehavior.Restrict);
+        });
     }
 }
 
@@ -226,6 +272,53 @@ public sealed class ExternalVaultBindingRow
     public required string BitwardenCipherId { get; set; }
     public int State { get; set; }
     public long LastObservedAtUnixSeconds { get; set; }
+    public string? LastErrorCode { get; set; }
+}
+
+/// <summary>
+/// Per-employee observation of an encrypted native Bitwarden organization
+/// cipher. These are opaque identifiers only; no vault payload, key or private
+/// WebAuthn material is stored by SPR.
+/// </summary>
+public sealed class ExternalVaultCopyBindingRow
+{
+    public Guid OrganizationId { get; set; }
+    public Guid CredentialId { get; set; }
+    public Guid MemberId { get; set; }
+    public required string ProviderOrigin { get; set; }
+    public required string BitwardenOrganizationId { get; set; }
+    public required string BitwardenCollectionId { get; set; }
+    public required string BitwardenCipherId { get; set; }
+    public int State { get; set; }
+    public long LastObservedAtUnixSeconds { get; set; }
+    public string? LastErrorCode { get; set; }
+}
+
+/// <summary>Server-side coordination record for an owner-authorized native copy.</summary>
+public sealed class CredentialTransferRow
+{
+    public Guid Id { get; set; }
+    public Guid OrganizationId { get; set; }
+    public Guid InitiatedByMemberId { get; set; }
+    public Guid? SourceMemberId { get; set; }
+    public Guid? DestinationMemberId { get; set; }
+    public int Kind { get; set; }
+    public int State { get; set; }
+    public int RequestedCount { get; set; }
+    public int VerifiedCount { get; set; }
+    public long CreatedAtUnixSeconds { get; set; }
+    public long? CompletedAtUnixSeconds { get; set; }
+    public string? LastErrorCode { get; set; }
+}
+
+public sealed class CredentialTransferItemRow
+{
+    public Guid TransferId { get; set; }
+    public Guid OrganizationId { get; set; }
+    public Guid CredentialId { get; set; }
+    public Guid DestinationMemberId { get; set; }
+    public int State { get; set; }
+    public long? VerifiedAtUnixSeconds { get; set; }
     public string? LastErrorCode { get; set; }
 }
 

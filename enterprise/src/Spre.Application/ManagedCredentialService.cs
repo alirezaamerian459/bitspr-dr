@@ -167,6 +167,65 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
             binding.LastObservedAtUnixSeconds = now.ToUnixTimeSeconds();
             binding.LastErrorCode = null;
         }
+        var copyBinding = await database.ExternalVaultCopyBindings.SingleOrDefaultAsync(b =>
+            b.OrganizationId == member.OrganizationId && b.CredentialId == credential.Id && b.MemberId == member.Id);
+        if (copyBinding is null)
+        {
+            database.ExternalVaultCopyBindings.Add(new ExternalVaultCopyBindingRow
+            {
+                OrganizationId = member.OrganizationId, CredentialId = credential.Id, MemberId = member.Id,
+                ProviderOrigin = observation.Origin, BitwardenOrganizationId = observation.OrganizationId,
+                BitwardenCollectionId = observation.CollectionIds[0], BitwardenCipherId = observation.CipherId,
+                State = (int)ExternalVaultBindingState.Observed, LastObservedAtUnixSeconds = now.ToUnixTimeSeconds()
+            });
+        }
+        else
+        {
+            copyBinding.ProviderOrigin = observation.Origin;
+            copyBinding.BitwardenOrganizationId = observation.OrganizationId;
+            copyBinding.BitwardenCollectionId = observation.CollectionIds[0];
+            copyBinding.BitwardenCipherId = observation.CipherId;
+            copyBinding.State = (int)ExternalVaultBindingState.Observed;
+            copyBinding.LastObservedAtUnixSeconds = now.ToUnixTimeSeconds();
+            copyBinding.LastErrorCode = null;
+        }
+        // A native observation is the only event that can complete a transfer.
+        // The browser never posts a claim such as "imported=true" and no vault
+        // export/private-key material is accepted here.
+        var pendingItems = await database.CredentialTransferItems.Where(i =>
+            i.OrganizationId == member.OrganizationId && i.CredentialId == credential.Id &&
+            i.DestinationMemberId == member.Id && i.State == (int)CredentialTransferItemState.Pending)
+            .ToListAsync();
+        var assignmentAlreadyExists = credential.IsPublic || await database.Assignments.AnyAsync(a =>
+            a.OrganizationId == member.OrganizationId && a.CredentialId == credential.Id && a.MemberId == member.Id);
+        foreach (var item in pendingItems)
+        {
+            item.State = (int)CredentialTransferItemState.Verified;
+            item.VerifiedAtUnixSeconds = now.ToUnixTimeSeconds();
+            item.LastErrorCode = null;
+            if (!assignmentAlreadyExists)
+            {
+                database.Assignments.Add(new AssignmentRow { OrganizationId = member.OrganizationId,
+                    CredentialId = credential.Id, MemberId = member.Id });
+                assignmentAlreadyExists = true;
+            }
+        }
+        foreach (var transferId in pendingItems.Select(i => i.TransferId).Distinct())
+        {
+            var transfer = await database.CredentialTransfers.SingleAsync(t => t.Id == transferId);
+            transfer.VerifiedCount = await database.CredentialTransferItems.CountAsync(i => i.TransferId == transferId &&
+                i.State == (int)CredentialTransferItemState.Verified) +
+                pendingItems.Count(i => i.TransferId == transferId);
+            if (transfer.VerifiedCount >= transfer.RequestedCount)
+            {
+                transfer.State = (int)CredentialTransferState.Verified;
+                transfer.CompletedAtUnixSeconds = now.ToUnixTimeSeconds();
+            }
+            else transfer.State = (int)CredentialTransferState.PartiallyVerified;
+            database.Audit.Add(new AuditRow { Id = Guid.NewGuid(), OrganizationId = member.OrganizationId,
+                ActorId = member.Id, TargetId = transferId, Action = "credential.transfer.item_verified",
+                Result = "success", OccurredAtUtc = now });
+        }
         database.Audit.Add(new AuditRow { Id = Guid.NewGuid(), OrganizationId = member.OrganizationId,
             ActorId = member.Id, TargetId = credential.Id, Action = "credential.external_binding_observed",
             Result = "success", OccurredAtUtc = now });
@@ -526,13 +585,26 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
     private IQueryable<ProtectedPasskeyRow> CandidateBaseQuery(MemberRow member, string rpId, string[] allowed)
     {
         var admin = member.Role == (int)MemberRole.Administrator;
-        return database.ProtectedPasskeys.AsNoTracking().Where(key =>
+        var query = database.ProtectedPasskeys.AsNoTracking().Where(key =>
             key.OrganizationId == member.OrganizationId &&
             database.Credentials.Any(credential => credential.Id == key.Id && credential.RelyingPartyId == rpId &&
                 credential.State == (int)CredentialState.Active) &&
-            (allowed.Length == 0 || allowed.Contains(key.WebAuthnCredentialId)) &&
-            (admin || database.Credentials.Any(c => c.Id == key.Id && c.IsPublic) || database.Assignments.Any(a => a.OrganizationId == member.OrganizationId &&
-                a.CredentialId == key.Id && a.MemberId == member.Id)));
+            (allowed.Length == 0 || allowed.Contains(key.WebAuthnCredentialId)));
+        if (admin) return query;
+        return query.Where(key => database.Assignments.Any(a => a.OrganizationId == member.OrganizationId &&
+            a.CredentialId == key.Id && a.MemberId == member.Id) ||
+            database.Credentials.Any(c => c.Id == key.Id && c.IsPublic &&
+                ((!database.CredentialTransferItems.Any(i => i.OrganizationId == member.OrganizationId &&
+                    i.CredentialId == key.Id && (i.State == (int)CredentialTransferItemState.Pending ||
+                        i.State == (int)CredentialTransferItemState.Verified)) &&
+                  database.ExternalVaultBindings.Any(b => b.OrganizationId == member.OrganizationId &&
+                    b.CredentialId == key.Id && b.State == (int)ExternalVaultBindingState.Observed)) ||
+                 (database.CredentialTransferItems.Any(i => i.OrganizationId == member.OrganizationId &&
+                    i.CredentialId == key.Id && i.DestinationMemberId == member.Id &&
+                    i.State == (int)CredentialTransferItemState.Verified) &&
+                  database.ExternalVaultCopyBindings.Any(b => b.OrganizationId == member.OrganizationId &&
+                    b.CredentialId == key.Id && b.MemberId == member.Id &&
+                    b.State == (int)ExternalVaultBindingState.Observed)))));
     }
 
     private IQueryable<ProtectedPasskeyRow> CandidateQuery(MemberRow member, string rpId,
