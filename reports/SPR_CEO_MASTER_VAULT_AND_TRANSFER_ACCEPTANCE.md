@@ -186,3 +186,19 @@ Using the repository-pinned `.local/dotnet10` SDK:
 
 The implementation therefore provides the management and verification boundary, but the live destination credential proof remains open. No production rollout is implied by this checkpoint.
 
+## 10. Controlled synthetic verification
+
+The managed test suite now includes a complete pending-transfer authorization proof using a synthetic relying party and synthetic authenticator. It verified that:
+
+- pending destination access is denied;
+- an approved native observation completes the transfer;
+- destination authorization succeeds afterward;
+- source authorization remains intact; and
+- an unassigned employee remains denied.
+
+The suite passed 35 managed assertions. This is an SPR authorization result only. It is not evidence that Microsoft, PlayStation or another provider accepts a copied credential.
+
+## 11. Live proof blocker
+
+The live two-account Bitwarden export/import proof was not run because no disposable source and destination browser profiles were available. The available computer showed only one generic Chrome New Tab window. The personal profile was not accessed, and no personal vault was used for testing.
+

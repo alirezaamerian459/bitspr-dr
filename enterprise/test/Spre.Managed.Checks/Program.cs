@@ -15,11 +15,11 @@ using var connection = new SqliteConnection("Data Source=:memory:"); connection.
 using var db = new EnterpriseDbContext(new DbContextOptionsBuilder<EnterpriseDbContext>().UseSqlite(connection).Options);
 db.Database.EnsureCreated();
 var clock = new TestClock();
-var orgId = Guid.NewGuid(); var adminId = Guid.NewGuid(); var employeeId = Guid.NewGuid(); var otherId = Guid.NewGuid();
+var orgId = Guid.NewGuid(); var adminId = Guid.NewGuid(); var employeeId = Guid.NewGuid(); var otherId = Guid.NewGuid(); var untrustedId = Guid.NewGuid();
 var password = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 var hasher = new PasswordHasher<MemberRow>();
 db.Organizations.Add(new OrganizationRow { Id = orgId, Name = "Synthetic company" });
-foreach (var id in new[] { adminId, employeeId, otherId })
+foreach (var id in new[] { adminId, employeeId, otherId, untrustedId })
 {
     var row = new MemberRow { Id = id, OrganizationId = orgId, Username = "synthetic-" + id.ToString("N"),
         PasswordHash = "", Role = id == adminId ? 1 : 0, State = 1 };
@@ -37,6 +37,7 @@ var management = new OrganizationManagementService(db, hasher, sessions, clock);
 var policy = new ManagedPolicyService(db, clock);
 var protectedKeys = new ManagedCredentialService(db, sessions, deviceService, management, new EphemeralDataProtectionProvider(), clock);
 using var authenticator = new SyntheticAuthenticator();
+using var destinationAuthenticator = new SyntheticAuthenticator();
 var enrollmentOptions = await deviceService.BeginRegistrationAsync(employeeId, token, "Synthetic managed authenticator", password);
 var device = await deviceService.CompleteRegistrationAsync(employeeId, token, enrollmentOptions.CeremonyId, authenticator.Register(enrollmentOptions, companyOrigin));
 await deviceService.ChangeStateAsync(adminId, device.Id, 1);
@@ -77,6 +78,15 @@ var emptyPage = await protectedKeys.CandidatesPageAsync(employeeId, token, rpId,
 Check(emptyPage.Candidates.Count == 0 && emptyPage.DiagnosticCode == "no_eligible_company_credential",
     "empty managed inventory returns a redacted diagnostic code");
 await Denied<UnauthorizedAccessException>(async () => { await protectedKeys.BeginRegistrationAsync(otherId, otherToken, registration); }, "unbound session denied");
+var destinationEnrollment = await deviceService.BeginRegistrationAsync(otherId, otherToken, "Synthetic destination authenticator", password);
+var destinationDevice = await deviceService.CompleteRegistrationAsync(otherId, otherToken, destinationEnrollment.CeremonyId,
+    destinationAuthenticator.Register(destinationEnrollment, companyOrigin));
+await deviceService.ChangeStateAsync(adminId, destinationDevice.Id, 1);
+var destinationBinding = await deviceService.BeginBindingAsync(otherId, otherToken, destinationDevice.Id);
+await deviceService.CompleteBindingAsync(otherId, otherToken, destinationBinding.CeremonyId,
+    destinationAuthenticator.Assert(destinationBinding, companyOrigin, otherId));
+Check(await sessions.RequireCurrentSessionIdAsync(otherId, otherToken) != Guid.Empty,
+    "destination native session is bound before transfer verification");
 var operation = await protectedKeys.BeginRegistrationAsync(employeeId, token, registration);
 await Denied<Fido2VerificationException>(async () => { await protectedKeys.CompleteAsync(employeeId, token, operation.Id,
     authenticator.Assert(operation.Approval, companyOrigin, employeeId, counter++, verified: false)); }, "registration requires verified operation proof");
@@ -141,6 +151,28 @@ var verified = await externalRp.MakeAssertionAsync(new MakeAssertionParams { Ori
         Response = new AuthenticatorAssertionRawResponse.AssertionResponse { AuthenticatorData = Decode(signed.AuthenticatorData),
             ClientDataJson = assertionClient, Signature = Decode(signed.Signature!), UserHandle = Decode(signed.UserHandle!) } } });
 Check(verified.SignCount == 0, "independent RP verifier accepts synthetic assertion");
+var nativeProviderCredentialId = Encode(RandomNumberGenerator.GetBytes(32));
+var nativeMetadataId = await protectedKeys.RegisterExternalCredentialAsync(employeeId, token, rpId, rpOrigin,
+    "native-copy@example.test", nativeProviderCredentialId);
+var transfers = new CredentialTransferService(db, clock);
+var pendingCopy = await transfers.PrepareAsync(adminId, CredentialTransferKind.IndividualCopy,
+    employeeId, otherId, [nativeMetadataId]);
+Check(!await management.CanUseCredentialAsync(otherId, nativeMetadataId),
+    "pending native copy does not grant destination access");
+var observedCopy = await protectedKeys.ObserveExternalBindingAsync(otherId, otherToken,
+    new ExternalCredentialObservation(rpId, rpOrigin, "native-copy@example.test", nativeProviderCredentialId,
+        "synthetic-destination-cipher", "synthetic-organization", ["synthetic-collection"]));
+var completedCopy = await transfers.GetAsync(adminId, pendingCopy.Id);
+Check(observedCopy.ProviderUseReady && completedCopy.State == CredentialTransferState.Verified &&
+    completedCopy.Items.Single().State == CredentialTransferItemState.Verified,
+    "native destination observation completes the pending copy");
+Check(await management.CanUseCredentialAsync(otherId, nativeMetadataId) &&
+    await management.CanUseCredentialAsync(employeeId, nativeMetadataId) &&
+    !await management.CanUseCredentialAsync(untrustedId, nativeMetadataId),
+    "copy grants destination and preserves source while denying an unassigned employee");
+Check((await protectedKeys.AuthorizeExternalUseAsync(otherId, otherToken, rpId, rpOrigin,
+    "native-copy@example.test")).HasManagedMetadata,
+    "destination native copy passes normal account authorization");
 await policy.SetPermissionsAsync(adminId, employeeId, canRegister: false, canUse: true);
 await Denied<UnauthorizedAccessException>(async () => { await protectedKeys.BeginRegistrationAsync(employeeId, token, registration); }, "explicit registration denial enforced");
 await policy.SetPermissionsAsync(adminId, employeeId, canRegister: true, canUse: true);
