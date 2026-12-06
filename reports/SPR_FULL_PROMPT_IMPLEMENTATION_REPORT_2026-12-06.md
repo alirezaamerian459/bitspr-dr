@@ -64,7 +64,7 @@ All commands used the repository-pinned `.local/dotnet10` SDK where applicable.
 | Check | Result |
 |---|---|
 | SPR API build | PASSED — 0 warnings/errors |
-| Application checks | PASSED — 73 assertions |
+| Application checks | PASSED — 75 assertions |
 | Managed credential checks | PASSED — 35 assertions |
 | Migration checks | PASSED — 6 assertions |
 | Domain checks | PASSED — 12 assertions |
@@ -156,4 +156,10 @@ SPR can safely automate only non-secret coordination: preparing a transfer, chec
 
 ## Live proof status
 
-The live two-account proof was not performed in this run because the computer had only one generic Chrome New Tab window and no prepared disposable source/destination profiles. The personal profile was intentionally not accessed. No personal vault, provider account or credential was used as a substitute.
+The earlier browser session had no prepared disposable profiles, so no live proof was performed in that run. A later owner-supervised one-device proof reported that a PSN passkey was exported/imported between disposable employee vaults and the destination employee successfully authenticated. Source re-authentication, Public Vault distribution and revocation checks remain open. The personal profile was not used as a substitute.
+
+## Assisted automation update — 2026-12-06
+
+The existing CEO Transfer action now prepares an `IndividualCopy` native transfer and preserves the source assignment. It no longer performs a metadata-only assignment move. Duplicate pending or verified copies are rejected, and an active CEO administrator may be selected as a native-copy destination.
+
+The pinned Bitwarden CLI source was reviewed. Its encrypted export/import commands use the active unlocked account and require local export-password/import-password handling. SPR therefore cannot safely perform vault unlock, export, import or provider confirmation unattended. The supported automation boundary is transfer preparation, status tracking, duplicate prevention, native observation, assignment and audit; the vault confirmation steps remain explicit local actions.

@@ -250,6 +250,19 @@ Check(preparedCopy.State == CredentialTransferState.AwaitingImport && preparedCo
 Check(await db.Assignments.AnyAsync(a => a.CredentialId == copyCredentialId && a.MemberId == copySourceId) &&
     !await db.Assignments.AnyAsync(a => a.CredentialId == copyCredentialId && a.MemberId == copyDestinationId),
     "copy preserves source and does not grant destination early");
+try
+{
+    await transfers.PrepareAsync(ceoId, CredentialTransferKind.IndividualCopy,
+        copySourceId, copyDestinationId, [copyCredentialId]);
+    throw new Exception("duplicate native copy was accepted");
+}
+catch (InvalidOperationException) { }
+var ceoCopy = await transfers.PrepareAsync(ceoId, CredentialTransferKind.IndividualCopy,
+    copySourceId, ceoId, [copyCredentialId]);
+Check(ceoCopy.DestinationMemberId == ceoId &&
+    await db.Assignments.AnyAsync(a => a.CredentialId == copyCredentialId && a.MemberId == copySourceId),
+    "CEO can be an authorized native-copy destination without removing the source");
+await transfers.CancelAsync(ceoId, ceoCopy.Id);
 await transfers.CancelAsync(ceoId, preparedCopy.Id);
 Check((await transfers.GetAsync(ceoId, preparedCopy.Id)).State == CredentialTransferState.Cancelled,
     "administrator can cancel an unverified copy");
@@ -274,7 +287,7 @@ db.Audit.Add(new AuditRow { Id = oldAuditId, OrganizationId = orgId, ActorId = c
 await db.SaveChangesAsync();
 Check(await AuditRetentionHostedService.PurgeBatchAsync(db, DateTimeOffset.UtcNow, 30) == 1 &&
     !await db.Audit.AnyAsync(a => a.Id == oldAuditId), "opt-in audit retention purges only expired rows");
-Console.WriteLine("SPRE application checks passed (73 assertions).");
+Console.WriteLine("SPRE application checks passed (75 assertions).");
 
 static void Check(bool condition, string name)
 {

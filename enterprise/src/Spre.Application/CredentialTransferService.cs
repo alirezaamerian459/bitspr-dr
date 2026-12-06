@@ -39,6 +39,16 @@ public sealed class CredentialTransferService(
         if (credentialIds.Count > 1000 || destinationIds.Count > 1000 || credentialIds.Count * destinationIds.Count > 1000)
             throw new ArgumentException("The transfer is limited to 1,000 credential copies.");
 
+        // A pending or verified native copy is already usable or in progress. Rejecting
+        // the duplicate request keeps retries idempotent and prevents duplicate vault items.
+        var duplicateExists = await database.CredentialTransferItems.AsNoTracking().AnyAsync(i =>
+            i.OrganizationId == actor.OrganizationId && credentialIds.Contains(i.CredentialId) &&
+            destinationIds.Contains(i.DestinationMemberId) &&
+            (i.State == (int)CredentialTransferItemState.Pending ||
+             i.State == (int)CredentialTransferItemState.Verified));
+        if (duplicateExists)
+            throw new InvalidOperationException("A native copy is already pending or verified for this destination.");
+
         var now = clock.GetUtcNow();
         var transfer = new CredentialTransferRow
         {
@@ -129,7 +139,7 @@ public sealed class CredentialTransferService(
         if (destinationMemberId is null) throw new ArgumentException("A destination employee is required.");
         var destination = await database.Members.AsNoTracking().SingleOrDefaultAsync(m =>
             m.OrganizationId == organizationId && m.Id == destinationMemberId &&
-            m.Role == (int)MemberRole.Employee && m.State == (int)MemberState.Active && !m.MustChangePassword)
+            m.State == (int)MemberState.Active && !m.MustChangePassword)
             ?? throw new KeyNotFoundException();
         return [destination.Id];
     }

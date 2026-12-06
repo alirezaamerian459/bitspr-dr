@@ -712,20 +712,21 @@ function transferModal(credential) {
     ...credential.assignedMemberIds.map(id => element("option", { value: id },
       state.employees.find(e => e.id === id)?.username || "Former member")));
   const destination = element("select", { name: "destination" },
-    ...state.employees.filter(e => e.state === 1 && !credential.assignedMemberIds.includes(e.id))
+    ...state.employees.filter(e => e.state === 1)
       .map(e => element("option", { value: e.id }, e.username)));
-  if (!destination.options.length) { show("No eligible unassigned destination is available.", true); return; }
+  if (!destination.options.length) { show("No eligible active destination is available.", true); return; }
   const passwordField = field("Your current password", "currentPassword", "password");
-  const dialog = modal("Transfer assignment", `Move one assignment for ${credential.accountLabel}.`,
+  const dialog = modal("Transfer native copy", `Prepare an authorized native Bitwarden copy of ${credential.accountLabel}. The source assignment remains in place; the destination must complete the normal Bitwarden export/import confirmation.`,
     element("div", { class: "stack" }, element("label", {}, "From", source),
       element("label", {}, "To", destination), passwordField),
     [button("Transfer", () => {
       const currentPassword = passwordField.querySelector("input").value;
       if (!currentPassword) { passwordField.querySelector("input").focus(); return; }
       dialog.closeDialog(); task(async () => {
-        await api(`/credentials/${credential.id}/transfer`, "POST", {
-          fromMemberId: source.value, toMemberId: destination.value, currentPassword });
-        await refresh(); }, "Assignment transferred.");
+        await api("/transfers", "POST", {
+          kind: "IndividualCopy", sourceMemberId: source.value, destinationMemberId: destination.value,
+          credentialIds: [credential.id], currentPassword });
+        await refresh(); }, "Native copy prepared. Complete the Bitwarden import on the destination.");
     }, "btn primary")]);
 }
 
