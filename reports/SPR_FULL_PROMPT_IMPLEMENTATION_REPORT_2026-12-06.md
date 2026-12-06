@@ -1,7 +1,7 @@
 # SPR Enterprise — Full Prompt Implementation Report
 
 Date: 2026-12-06  
-Local Git checkpoint: `6cf3ba4 feat(enterprise): coordinate native credential transfers`
+Local Git checkpoint: `cd13afd feat(enterprise): coordinate native passkey copy workflow`
 
 ## Executive result
 

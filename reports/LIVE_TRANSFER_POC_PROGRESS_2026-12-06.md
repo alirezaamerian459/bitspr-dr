@@ -1,7 +1,7 @@
 # SPR Enterprise — Live Credential Transfer Proof Progress
 
 **Date:** 2026-12-06  
-**Git checkpoint:** `f855ab0`  
+**Git checkpoint:** `cd13afd`  
 **Deployment status:** Not deployed; existing SPR deployment unchanged
 
 ## Automation checkpoint — 2026-12-06
