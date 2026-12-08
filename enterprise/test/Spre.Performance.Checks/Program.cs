@@ -56,7 +56,8 @@ async Task RunSerial(int count)
 
     var management = new OrganizationManagementService(db, new PasswordHasher<MemberRow>(), sessions, clock);
     var deviceService = new DeviceService(db, sessions, new PasswordHasher<MemberRow>(), new DevicePolicy("https://company.example.test"), clock);
-    var managed = new ManagedCredentialService(db, sessions, deviceService, management, new EphemeralDataProtectionProvider(), clock);
+    var managed = new ManagedCredentialService(db, sessions, deviceService, management,
+        new CredentialTransferService(db, clock), new EphemeralDataProtectionProvider(), clock);
     var hint = $"synthetic-{count - 1:D5}@example.test";
     await managed.AuthorizeExternalUseAsync(employeeId, token, rpId, origin, hint);
     var authorizeTimes = new List<double>(3);
@@ -175,7 +176,8 @@ async Task<WorkerResult> RunWorker(string path, WorkerSeed seed, int credentials
     var sessions = new SessionService(db, clock, new SessionPolicy(RequireMfa: true));
     var management = new OrganizationManagementService(db, new PasswordHasher<MemberRow>(), sessions, clock);
     var deviceService = new DeviceService(db, sessions, new PasswordHasher<MemberRow>(), new DevicePolicy("https://company.example.test"), clock);
-    var managed = new ManagedCredentialService(db, sessions, deviceService, management, new EphemeralDataProtectionProvider(), clock);
+    var managed = new ManagedCredentialService(db, sessions, deviceService, management,
+        new CredentialTransferService(db, clock), new EphemeralDataProtectionProvider(), clock);
     var latencies = new List<double>();
     var errors = 0;
     for (var repetition = 0; repetition < 3; repetition++)

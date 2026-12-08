@@ -35,7 +35,8 @@ const string rpOrigin = "https://accounts.example.test";
 var deviceService = new DeviceService(db, sessions, hasher, new DevicePolicy(companyOrigin), clock);
 var management = new OrganizationManagementService(db, hasher, sessions, clock);
 var policy = new ManagedPolicyService(db, clock);
-var protectedKeys = new ManagedCredentialService(db, sessions, deviceService, management, new EphemeralDataProtectionProvider(), clock);
+var protectedKeys = new ManagedCredentialService(db, sessions, deviceService, management,
+    new CredentialTransferService(db, clock), new EphemeralDataProtectionProvider(), clock);
 using var authenticator = new SyntheticAuthenticator();
 using var destinationAuthenticator = new SyntheticAuthenticator();
 var enrollmentOptions = await deviceService.BeginRegistrationAsync(employeeId, token, "Synthetic managed authenticator", password);

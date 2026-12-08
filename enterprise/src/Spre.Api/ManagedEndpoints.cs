@@ -11,12 +11,16 @@ internal static class ManagedEndpoints
         // server-side signing stays isolated unless explicitly enabled for a reviewed
         // staging experiment.
         var centralEnabled = Environment.GetEnvironmentVariable("SPRE_ENABLE_CENTRAL_AUTHENTICATOR") == "true";
+        // Keep the native copy control plane opt-in. Existing deployments must not expose
+        // transfer endpoints until their database migration, identity bindings and review are
+        // complete.
+        var nativeCopyEnabled = Environment.GetEnvironmentVariable("SPRE_ENABLE_NATIVE_COPY") == "true";
         var routes = app.MapGroup("/api/v1/managed").RequireRateLimiting("managed");
         routes.MapGet("/status", async (HttpContext context, SessionService sessions) =>
             await sessions.ResolveAsync(Token(context)) is null ? Results.Unauthorized() : Results.Ok(new {
                 enabled, credentialMode = centralEnabled ? "central" : "external",
                 providerCompatibility = centralEnabled ? "unverified" : "bitwarden-native",
-                requiresPerOperationAuthenticator = centralEnabled }));
+                requiresPerOperationAuthenticator = centralEnabled, nativeCopyEnabled }));
         routes.MapPost("/external-credentials", async (HttpContext context, ExternalCredentialRequest request,
             SessionService sessions, ManagedCredentialService keys) =>
         {
@@ -34,6 +38,78 @@ internal static class ManagedEndpoints
             if (actor is null) return Results.Unauthorized();
             if (!enabled) return Disabled();
             return await Run(async () => Results.Ok(await keys.ObserveExternalBindingAsync(actor.Id, Token(context), request)));
+        });
+        routes.MapPost("/account-binding", async (HttpContext context, BitwardenAccountBindingRequest request,
+            SessionService sessions, NativeTransferAuthorizationService bindings) =>
+        {
+            var actor = await sessions.ResolveAsync(Token(context));
+            if (actor is null) return Results.Unauthorized();
+            if (!enabled || !nativeCopyEnabled) return Disabled();
+            return await Run(async () => Results.Ok(await bindings.EnrollAccountAsync(actor.Id, Token(context), request)));
+        });
+        routes.MapGet("/account-bindings", async (HttpContext context, SessionService sessions,
+            NativeTransferAuthorizationService bindings) =>
+        {
+            var actor = await sessions.ResolveAsync(Token(context));
+            if (actor is null) return Results.Unauthorized();
+            if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+            if (!enabled || !nativeCopyEnabled) return Disabled();
+            return Results.Ok(await bindings.ListBindingsAsync(actor.Id));
+        });
+        routes.MapPatch("/account-bindings/{id:guid}/state", async (HttpContext context, Guid id,
+            AccountBindingStateRequest request, SessionService sessions, NativeTransferAuthorizationService bindings,
+            OrganizationManagementService management) =>
+        {
+            var actor = await sessions.ResolveAsync(Token(context));
+            if (actor is null) return Results.Unauthorized();
+            if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+            if (!enabled || !nativeCopyEnabled) return Disabled();
+            if (!await management.VerifyAdministratorPasswordAsync(actor.Id, request.CurrentPassword))
+                return Results.BadRequest(new { error = "invalid_password" });
+            if (!Enum.TryParse<BitwardenAccountBindingState>(request.State, true, out var state))
+                return Results.BadRequest(new { error = "invalid_state" });
+            return await Run(async () => { await bindings.SetBindingStateAsync(actor.Id, id, state); return Results.NoContent(); });
+        });
+        routes.MapPost("/transfers/authorize", async (HttpContext context, NativeTransferAuthorizationRequest request,
+            SessionService sessions, NativeTransferAuthorizationService authorizations) =>
+        {
+            var actor = await sessions.ResolveAsync(Token(context));
+            if (actor is null) return Results.Unauthorized();
+            if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+            if (!enabled || !nativeCopyEnabled) return Disabled();
+            return await Run(async () => Results.Ok(await authorizations.AuthorizeAsync(actor.Id, request)));
+        });
+        routes.MapPost("/transfers/consume", async (HttpContext context, NativeTransferCopyRequest request,
+            SessionService sessions, NativeTransferAuthorizationService authorizations) =>
+        {
+            var actor = await sessions.ResolveAsync(Token(context));
+            if (actor is null) return Results.Unauthorized();
+            if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+            if (!enabled || !nativeCopyEnabled) return Disabled();
+            return await Run(async () => { await authorizations.ConsumeAsync(request); return Results.NoContent(); });
+        });
+        routes.MapPost("/transfers/complete", async (HttpContext context, NativeTransferCompletionRequest request,
+            SessionService sessions, NativeTransferAuthorizationService authorizations) =>
+        {
+            var actor = await sessions.ResolveAsync(Token(context));
+            if (actor is null) return Results.Unauthorized();
+            if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+            if (!enabled || !nativeCopyEnabled) return Disabled();
+            return await Run(async () =>
+            {
+                await authorizations.CompleteAsync(request.Authorization, request.DestinationCipherId,
+                    request.ProviderCredentialId, request.RelyingPartyId, request.Outcome);
+                return Results.NoContent();
+            });
+        });
+        routes.MapPost("/transfers/fail", async (HttpContext context, NativeTransferFailureRequest request,
+            SessionService sessions, NativeTransferAuthorizationService authorizations) =>
+        {
+            var actor = await sessions.ResolveAsync(Token(context));
+            if (actor is null) return Results.Unauthorized();
+            if (actor.Role != MemberRole.Administrator) return Results.StatusCode(403);
+            if (!enabled || !nativeCopyEnabled) return Disabled();
+            return await Run(async () => { await authorizations.FailAsync(request.Authorization, request.ErrorCode); return Results.NoContent(); });
         });
         routes.MapPost("/external-use", async (HttpContext context, ExternalUseRequest request,
             SessionService sessions, ManagedCredentialService keys) =>
@@ -156,6 +232,10 @@ internal static class ManagedEndpoints
     private sealed record ExternalCredentialRequest(string RelyingPartyId, string Origin, string AccountLabel,
         string? ProviderCredentialId);
     private sealed record ExternalUseRequest(string RelyingPartyId, string Origin, string? AccountHint);
+    private sealed record AccountBindingStateRequest(string State, string CurrentPassword);
+    private sealed record NativeTransferCompletionRequest(string Authorization, string DestinationCipherId,
+        string ProviderCredentialId, string RelyingPartyId, string Outcome);
+    private sealed record NativeTransferFailureRequest(string Authorization, string ErrorCode);
     private sealed record CompleteOperationRequest(AuthenticatorAssertionRawResponse Proof);
     private sealed record PermissionRequest(bool CanRegister, bool CanUse, string CurrentPassword);
     private sealed record RuleRequest(string RelyingPartyId, string Origin, bool Enabled, bool CompanyAccountsAcknowledged, string CurrentPassword);

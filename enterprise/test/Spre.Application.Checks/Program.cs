@@ -250,13 +250,19 @@ Check(preparedCopy.State == CredentialTransferState.AwaitingImport && preparedCo
 Check(await db.Assignments.AnyAsync(a => a.CredentialId == copyCredentialId && a.MemberId == copySourceId) &&
     !await db.Assignments.AnyAsync(a => a.CredentialId == copyCredentialId && a.MemberId == copyDestinationId),
     "copy preserves source and does not grant destination early");
-try
-{
-    await transfers.PrepareAsync(ceoId, CredentialTransferKind.IndividualCopy,
-        copySourceId, copyDestinationId, [copyCredentialId]);
-    throw new Exception("duplicate native copy was accepted");
-}
-catch (InvalidOperationException) { }
+var retriedCopy = await transfers.PrepareAsync(ceoId, CredentialTransferKind.IndividualCopy,
+    copySourceId, copyDestinationId, [copyCredentialId]);
+Check(retriedCopy.Id == preparedCopy.Id && retriedCopy.Items.Count == 1,
+    "an interrupted individual copy reuses the existing transfer without duplicating it");
+var secondCopyCredentialId = Guid.NewGuid();
+db.Credentials.Add(new CredentialRow { Id = secondCopyCredentialId, OrganizationId = orgId, CreatorId = copySourceId,
+    RelyingPartyId = "second.example.test", AccountLabel = "Second copy acceptance credential", State = (int)CredentialState.Active });
+db.Assignments.Add(new AssignmentRow { OrganizationId = orgId, CredentialId = secondCopyCredentialId, MemberId = copySourceId });
+await db.SaveChangesAsync();
+var fullRetry = await transfers.PrepareAsync(ceoId, CredentialTransferKind.FullVaultCopy,
+    copySourceId, copyDestinationId, null);
+Check(fullRetry.Items.Count == 1 && fullRetry.Items[0].CredentialId == secondCopyCredentialId,
+    "full-vault retry targets only the credential not already pending or verified");
 var ceoCopy = await transfers.PrepareAsync(ceoId, CredentialTransferKind.IndividualCopy,
     copySourceId, ceoId, [copyCredentialId]);
 Check(ceoCopy.DestinationMemberId == ceoId &&
@@ -274,8 +280,9 @@ await db.SaveChangesAsync();
 var publicTransfer = await transfers.PrepareAsync(ceoId, CredentialTransferKind.PublicVaultCopy,
     null, null, [publicCredentialId]);
 Check(await db.Credentials.Where(c => c.Id == publicCredentialId).Select(c => c.IsPublic).SingleAsync() &&
-    publicTransfer.Items.Count >= 2 && publicTransfer.Items.All(i => i.State == CredentialTransferItemState.Pending),
-    "public copy creates per-employee pending native copy items");
+    publicTransfer.Items.Count >= 1 && publicTransfer.Items.All(i => i.State == CredentialTransferItemState.Pending) &&
+    publicTransfer.Items.All(i => i.DestinationMemberId != copySourceId),
+    "public copy creates pending native items only for employees without the credential");
 Check(await management.CanUseCredentialAsync(copyDestinationId, publicCredentialId) == false,
     "public copy does not grant use before native observation");
 var newlyEligibleId = Guid.NewGuid();
@@ -296,7 +303,7 @@ db.Audit.Add(new AuditRow { Id = oldAuditId, OrganizationId = orgId, ActorId = c
 await db.SaveChangesAsync();
 Check(await AuditRetentionHostedService.PurgeBatchAsync(db, DateTimeOffset.UtcNow, 30) == 1 &&
     !await db.Audit.AnyAsync(a => a.Id == oldAuditId), "opt-in audit retention purges only expired rows");
-Console.WriteLine("SPRE application checks passed (76 assertions).");
+Console.WriteLine("SPRE application checks passed (77 assertions).");
 
 static void Check(bool condition, string name)
 {

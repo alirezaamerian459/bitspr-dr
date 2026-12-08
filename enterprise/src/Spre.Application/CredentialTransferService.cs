@@ -24,6 +24,68 @@ public sealed class CredentialTransferService(
     EnterpriseDbContext database,
     TimeProvider clock)
 {
+    /// <summary>
+    /// Creates the pending CEO Master Vault request raised by an observed,
+    /// company-bound employee credential. This is deliberately only a control-plane
+    /// request: the native client must still authorize and perform the encrypted
+    /// copy while both Bitwarden accounts are legitimately unlocked.
+    /// </summary>
+    public async Task<bool> EnsureCeoMasterCopyPendingAsync(Guid sourceMemberId, Guid credentialId)
+    {
+        if (Environment.GetEnvironmentVariable("SPRE_ENABLE_NATIVE_COPY") != "true") return false;
+        var source = await database.Members.AsNoTracking().SingleOrDefaultAsync(m =>
+            m.Id == sourceMemberId && m.Role == (int)MemberRole.Employee &&
+            m.State == (int)MemberState.Active && !m.MustChangePassword);
+        if (source is null) return false;
+        var credential = await database.Credentials.AsNoTracking().SingleOrDefaultAsync(c =>
+            c.Id == credentialId && c.OrganizationId == source.OrganizationId &&
+            c.CreatorId == sourceMemberId && c.State == (int)CredentialState.Active &&
+            !string.IsNullOrWhiteSpace(c.WebAuthnCredentialId));
+        if (credential is null) return false;
+        if (!await database.Assignments.AsNoTracking().AnyAsync(a => a.OrganizationId == source.OrganizationId &&
+            a.CredentialId == credentialId && a.MemberId == sourceMemberId)) return false;
+        if (!await database.BitwardenAccountBindings.AsNoTracking().AnyAsync(b =>
+            b.OrganizationId == source.OrganizationId && b.MemberId == sourceMemberId &&
+            b.State == (int)BitwardenAccountBindingState.Approved)) return false;
+        var ceo = await database.Members.AsNoTracking().SingleOrDefaultAsync(m =>
+            m.OrganizationId == source.OrganizationId && m.Role == (int)MemberRole.Administrator &&
+            m.State == (int)MemberState.Active && !m.MustChangePassword);
+        if (ceo is null || await database.Assignments.AsNoTracking().AnyAsync(a =>
+            a.OrganizationId == source.OrganizationId && a.CredentialId == credentialId && a.MemberId == ceo.Id))
+            return false;
+        if (await database.CredentialTransferItems.AsNoTracking().AnyAsync(i =>
+            i.OrganizationId == source.OrganizationId && i.CredentialId == credentialId &&
+            i.DestinationMemberId == ceo.Id &&
+            (i.State == (int)CredentialTransferItemState.Pending ||
+             i.State == (int)CredentialTransferItemState.Verified))) return false;
+
+        var now = clock.GetUtcNow();
+        var transfer = new CredentialTransferRow
+        {
+            Id = Guid.NewGuid(), OrganizationId = source.OrganizationId,
+            InitiatedByMemberId = source.Id, SourceMemberId = source.Id,
+            DestinationMemberId = ceo.Id, Kind = (int)CredentialTransferKind.IndividualCopy,
+            State = (int)CredentialTransferState.AwaitingImport, RequestedCount = 1,
+            CreatedAtUnixSeconds = now.ToUnixTimeSeconds()
+        };
+        database.CredentialTransfers.Add(transfer);
+        database.CredentialTransferItems.Add(new CredentialTransferItemRow
+        {
+            TransferId = transfer.Id, OrganizationId = source.OrganizationId,
+            CredentialId = credentialId, DestinationMemberId = ceo.Id,
+            State = (int)CredentialTransferItemState.Pending
+        });
+        database.Audit.Add(new AuditRow
+        {
+            Id = Guid.NewGuid(), OrganizationId = source.OrganizationId,
+            ActorId = source.Id, TargetId = transfer.Id,
+            Action = "credential.transfer.ceo_master_pending", Result = "pending",
+            OccurredAtUtc = now
+        });
+        await database.SaveChangesAsync();
+        return true;
+    }
+
     public async Task<CredentialTransferView> PrepareAsync(Guid actorId, CredentialTransferKind kind,
         Guid? sourceMemberId, Guid? destinationMemberId, IReadOnlyList<Guid>? requestedCredentialIds)
     {
@@ -41,6 +103,20 @@ public sealed class CredentialTransferService(
 
         var requestedPairs = credentialIds.SelectMany(credentialId => destinationIds,
             (credentialId, destinationId) => new TransferPair(credentialId, destinationId)).ToArray();
+        if (kind == CredentialTransferKind.PublicVaultCopy)
+        {
+            // The creator/source already owns the native cipher and cannot be a destination for
+            // a copy. Skip every employee who already has the company assignment so Public Vault
+            // distribution contains only actual destination work.
+            var assignedPairs = await database.Assignments.AsNoTracking()
+                .Where(a => a.OrganizationId == actor.OrganizationId && credentialIds.Contains(a.CredentialId) &&
+                    destinationIds.Contains(a.MemberId))
+                .Select(a => new TransferPair(a.CredentialId, a.MemberId)).ToArrayAsync();
+            var assignedSet = assignedPairs.ToHashSet();
+            requestedPairs = requestedPairs.Where(pair => !assignedSet.Contains(pair)).ToArray();
+            if (requestedPairs.Length == 0)
+                throw new InvalidOperationException("All eligible Public Vault destinations already have the credential.");
+        }
         var existingPairs = await database.CredentialTransferItems.AsNoTracking()
             .Where(i => i.OrganizationId == actor.OrganizationId && credentialIds.Contains(i.CredentialId) &&
                 destinationIds.Contains(i.DestinationMemberId) &&
@@ -48,13 +124,61 @@ public sealed class CredentialTransferService(
                  i.State == (int)CredentialTransferItemState.Verified))
             .Select(i => new TransferPair(i.CredentialId, i.DestinationMemberId)).ToArrayAsync();
         if (existingPairs.Length > 0 && kind != CredentialTransferKind.PublicVaultCopy)
-            throw new InvalidOperationException("A native copy is already pending or verified for this destination.");
+        {
+            // Reuse an exact existing transfer for retries. This is important after a browser
+            // interruption: the destination may already contain some copies, and creating a new
+            // transfer would weaken duplicate prevention. The source and destination are still
+            // matched exactly, and cancelled transfers are never reopened.
+            var destinationId = destinationIds.Single();
+            var candidates = await database.CredentialTransfers.AsNoTracking()
+                .Where(t => t.OrganizationId == actor.OrganizationId && t.Kind == (int)kind &&
+                    t.SourceMemberId == sourceMemberId && t.DestinationMemberId == destinationId &&
+                    t.State != (int)CredentialTransferState.Cancelled)
+                .OrderByDescending(t => t.CreatedAtUnixSeconds).ThenByDescending(t => t.Id)
+                .ToListAsync();
+            var candidateIds = candidates.Select(t => t.Id).ToArray();
+            if (candidateIds.Length > 0)
+            {
+                var candidateItems = await database.CredentialTransferItems.AsNoTracking()
+                    .Where(i => candidateIds.Contains(i.TransferId))
+                    .Select(i => new { i.TransferId, i.CredentialId, i.DestinationMemberId })
+                    .ToListAsync();
+                var requestedSet = requestedPairs.ToHashSet();
+                var exact = candidates.FirstOrDefault(t => candidateItems.Where(i => i.TransferId == t.Id)
+                    .Select(i => new TransferPair(i.CredentialId, i.DestinationMemberId))
+                    .ToHashSet().SetEquals(requestedSet));
+                if (exact is not null)
+                {
+                    var failedItems = await database.CredentialTransferItems
+                        .Where(i => i.TransferId == exact.Id && i.State == (int)CredentialTransferItemState.Failed)
+                        .ExecuteUpdateAsync(setters => setters
+                            .SetProperty(i => i.State, (int)CredentialTransferItemState.Pending)
+                            .SetProperty(i => i.LastErrorCode, (string?)null));
+                    if (failedItems > 0)
+                    {
+                        var tracked = await database.CredentialTransfers.SingleAsync(t => t.Id == exact.Id);
+                        tracked.State = tracked.VerifiedCount > 0
+                            ? (int)CredentialTransferState.PartiallyVerified
+                            : (int)CredentialTransferState.AwaitingImport;
+                        tracked.LastErrorCode = null;
+                        await database.SaveChangesAsync();
+                    }
+                    return await GetAsync(actorId, exact.Id);
+                }
+            }
+
+            // A full-vault retry may overlap an earlier individual transfer. Keep the existing
+            // item(s) and create work only for credentials that are not already pending/verified.
+            // Individual and selected copies remain strict to avoid surprising partial requests.
+            if (kind != CredentialTransferKind.FullVaultCopy)
+                throw new InvalidOperationException("A native copy is already pending or verified for this destination.");
+        }
         var existingSet = existingPairs.ToHashSet();
-        var transferPairs = kind == CredentialTransferKind.PublicVaultCopy
+        var transferPairs = kind is CredentialTransferKind.PublicVaultCopy or CredentialTransferKind.FullVaultCopy
             ? requestedPairs.Where(pair => !existingSet.Contains(pair)).ToArray()
             : requestedPairs;
         if (transferPairs.Length == 0)
-            throw new InvalidOperationException("All eligible Public Vault destinations already have a pending or verified copy.");
+            throw new InvalidOperationException("All eligible credentials already have a pending or verified copy.");
 
         var now = clock.GetUtcNow();
         var transfer = new CredentialTransferRow

@@ -42,7 +42,8 @@ public sealed class ManagedAccessException(string code) : UnauthorizedAccessExce
 /// Live provider compatibility and independent protocol review remain required.
 /// </summary>
 public sealed class ManagedCredentialService(EnterpriseDbContext database, SessionService sessions,
-    DeviceService devices, OrganizationManagementService management, IDataProtectionProvider protection, TimeProvider clock)
+    DeviceService devices, OrganizationManagementService management, CredentialTransferService transfers,
+    IDataProtectionProvider protection, TimeProvider clock)
 {
     /// <summary>
     /// Records company ownership metadata after the native Bitwarden authenticator has
@@ -230,6 +231,10 @@ public sealed class ManagedCredentialService(EnterpriseDbContext database, Sessi
             ActorId = member.Id, TargetId = credential.Id, Action = "credential.external_binding_observed",
             Result = "success", OccurredAtUtc = now });
         await database.SaveChangesAsync();
+        // Once the native client has observed the employee's company credential,
+        // raise the CEO Master Vault request in native-copy mode. This never reads
+        // vault material and does not attempt the copy on the employee's behalf.
+        await transfers.EnsureCeoMasterCopyPendingAsync(member.Id, credential.Id);
         return View(binding);
     }
 

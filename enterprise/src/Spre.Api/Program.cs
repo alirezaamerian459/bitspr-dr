@@ -109,6 +109,7 @@ builder.Services.AddScoped<DeviceService>();
 builder.Services.AddScoped<WindowsHelloLoginService>();
 builder.Services.AddScoped<ManagedCredentialService>();
 builder.Services.AddScoped<CredentialTransferService>();
+builder.Services.AddScoped<NativeTransferAuthorizationService>();
 builder.Services.AddScoped<ManagedPolicyService>();
 builder.Services.AddSingleton(new AuditRetentionPolicy(auditRetentionDays));
 builder.Services.AddHostedService<AuditRetentionHostedService>();

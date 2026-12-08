@@ -1,19 +1,21 @@
 "use strict";
 
 const root = document.getElementById("app");
-const state = { token: null, me: null, page: "overview", employees: [], credentials: [], vaults: [], sessions: [], devices: [], devicesAvailable: false, permissions: [], rules: [], managedEnabled: false, audit: [], auditOffset: 0, auditAction: "", auditActorId: "", auditFrom: "", auditTo: "", message: null, firstPasswordChange: false, busy: false, mfaTicket: null, enrollment: null, windowsHelloTicket: null, windowsHelloOptions: null, windowsHelloEnrollment: false, recoveryCodes: [] };
+const state = { token: null, me: null, page: "overview", employees: [], credentials: [], vaults: [], sessions: [], devices: [], devicesAvailable: false, permissions: [], rules: [], accountBindings: [], managedEnabled: false, nativeCopyEnabled: false, audit: [], auditOffset: 0, auditAction: "", auditActorId: "", auditFrom: "", auditTo: "", message: null, firstPasswordChange: false, busy: false, mfaTicket: null, enrollment: null, windowsHelloTicket: null, windowsHelloOptions: null, windowsHelloEnrollment: false, recoveryCodes: [] };
 Object.assign(state, { credentialOffset: 0, credentialSearch: "", credentialAssignee: null, credentialPublicOnly: false, summary: null });
 
 function clearSession() {
   for (const controller of portalRequests.values()) controller.abort();
   portalRequests.clear();
+  for (const pending of nativeCopyRequests.values()) { clearTimeout(pending.timer); pending.reject(new Error("Company session ended.")); }
+  nativeCopyRequests.clear();
   if (state.token) window.postMessage({ source: "SPRE_PORTAL", kind: "disconnect" }, location.origin);
   state.token = null; state.me = null; state.page = "overview";
   state.employees = []; state.credentials = []; state.vaults = []; state.sessions = []; state.audit = [];
   state.devices = []; state.devicesAvailable = false;
   state.mfaTicket = null; state.enrollment = null; state.windowsHelloTicket = null;
   state.windowsHelloOptions = null; state.windowsHelloEnrollment = false; state.recoveryCodes = [];
-  state.permissions = []; state.rules = []; state.managedEnabled = false;
+  state.permissions = []; state.rules = []; state.accountBindings = []; state.managedEnabled = false; state.nativeCopyEnabled = false;
   state.auditOffset = 0; state.auditAction = ""; state.auditActorId = ""; state.auditFrom = ""; state.auditTo = "";
   state.credentialOffset = 0; state.credentialSearch = ""; state.credentialAssignee = null; state.credentialPublicOnly = false; state.summary = null;
 }
@@ -89,7 +91,6 @@ async function api(path, method = "GET", body, signal) {
   }
   return response.status === 204 ? null : response.json();
 }
-
 function show(message, error = false) { state.message = { message, error }; render(); }
 async function task(work, success) {
   if (state.busy) return;
@@ -109,9 +110,11 @@ async function refresh() {
   const devices = await api("/devices");
   state.devices = devices.items || []; state.devicesAvailable = devices.available === true;
   const managed = await api("/managed/status"); state.managedEnabled = managed.enabled === true;
+  state.nativeCopyEnabled = managed.nativeCopyEnabled === true;
   if (state.me.role === 1) {
-    [state.employees, state.audit, state.permissions, state.rules] = await Promise.all([
-      api("/employees"), api(`/audit${auditQuery(true)}`), api("/managed/permissions"), api("/managed/rules")]);
+    [state.employees, state.audit, state.permissions, state.rules, state.accountBindings] = await Promise.all([
+      api("/employees"), api(`/audit${auditQuery(true)}`), api("/managed/permissions"), api("/managed/rules"),
+      state.nativeCopyEnabled ? api("/managed/account-bindings") : Promise.resolve([])]);
   } else {
     state.audit = await api(`/me/activity${auditQuery(true)}`);
   }
@@ -538,7 +541,29 @@ function policiesPage() {
         button("Remove rule", () => confirmAction("Remove website rule", `${rule.origin}: future managed operations will be denied.`,
           async currentPassword => { await api("/managed/rules", "POST", { ...rule, enabled: false, companyAccountsAcknowledged: false, currentPassword }); await refresh(); },
           "Website rule removed."), "btn danger"))),
-      state.rules.length ? null : text("p", "No websites are approved for managed credentials.", "hint")));
+      state.rules.length ? null : text("p", "No websites are approved for managed credentials.", "hint")),
+    state.nativeCopyEnabled ? accountBindingsSection() : null);
+}
+function accountBindingsSection() {
+  return element("section", { class: "card" }, text("h2", "Bitwarden account bindings"),
+    text("p", "Approve only the exact Bitwarden account connected by an employee. SPR stores the account ID and email for matching; it never stores a password or vault key.", "muted"),
+    ...state.accountBindings.map(binding => element("div", { class: "toolbar" },
+      element("div", {}, text("strong", state.employees.find(employee => employee.id === binding.memberId)?.username || "Unknown employee"),
+        text("p", `${binding.accountEmail} · ${binding.bitwardenUserId} · ${bindingStateLabel(binding.state)}`, "muted")),
+      element("div", { class: "actions" },
+        (binding.state === 0 || binding.state === "Pending") ? button("Approve", () => setAccountBindingState(binding, "Approved"), "btn small") : null,
+        (binding.state === 1 || binding.state === "Approved") ? button("Revoke", () => setAccountBindingState(binding, "Revoked"), "btn small danger") : null))),
+    state.accountBindings.length ? null : text("p", "No Bitwarden account has connected in native-copy mode.", "hint"));
+}
+function bindingStateLabel(value) {
+  if (typeof value === "number") return ["Pending approval", "Approved", "Revoked"][value] || "Unknown";
+  return value === "Pending" ? "Pending approval" : String(value || "Unknown");
+}
+function setAccountBindingState(binding, stateName) {
+  confirmAction(stateName === "Approved" ? "Approve Bitwarden account" : "Revoke Bitwarden account",
+    `${binding.accountEmail}: ${stateName === "Approved" ? "allow native copies for this identity" : "invalidate future native-copy authorizations"}.`,
+    async currentPassword => { await api(`/managed/account-bindings/${binding.id}/state`, "PATCH", { state: stateName, currentPassword }); await refresh(); },
+    stateName === "Approved" ? "Bitwarden account approved." : "Bitwarden account revoked.");
 }
 function addRule() {
   const acknowledgment = element("input", { type: "checkbox", required: "", name: "authorized" });
@@ -666,7 +691,18 @@ function changeCredentialVisibility(credential) {
     `${credential.accountLabel} will appear in the company public vault. Actual shared use requires the native Bitwarden cipher to be in the approved organization collection; SPR never copies its private key.` :
     `${credential.accountLabel} will leave the company public vault and return to explicit employee assignments. Existing provider credentials are unchanged.`;
   confirmAction(next ? "Add to public vault" : "Remove from public vault", description,
-    async currentPassword => { await api(`/credentials/${credential.id}/visibility`, "PATCH", { isPublic: next, currentPassword }); await refresh(); },
+    async currentPassword => {
+      await api(`/credentials/${credential.id}/visibility`, "PATCH", { isPublic: next, currentPassword });
+      if (next && state.nativeCopyEnabled) {
+        const prepared = await api("/transfers", "POST", {
+          kind: "PublicVaultCopy", credentialIds: [credential.id], currentPassword });
+        const result = await executeNativeTransfer(prepared);
+        // Always refresh after native work so a partial failure is visible and retryable.
+        await refresh();
+        if (result.failed) throw new Error(`Public-vault distribution is incomplete: ${result.completed}/${result.total} copies completed.`);
+      }
+      await refresh();
+    },
     next ? "Credential added to public vault." : "Credential removed from public vault.");
 }
 function deletionDialog(credential, action) {
@@ -708,34 +744,76 @@ function assignmentModal(credential) {
 }
 
 function transferModal(credential) {
+  const sources = credential.assignedMemberIds.map(id => state.employees.find(e => e.id === id))
+    .filter(e => e && e.state === 1 && e.role !== 1);
+  if (!sources.length) { show("No active employee source vault is available.", true); return; }
   const source = element("select", { name: "source" },
-    ...credential.assignedMemberIds.map(id => element("option", { value: id },
-      state.employees.find(e => e.id === id)?.username || "Former member")));
-  const destination = element("select", { name: "destination" },
-    ...state.employees.filter(e => e.state === 1)
+    ...sources.map(e => element("option", { value: e.id }, e.username)));
+  const destination = element("select", { name: "destination" });
+  const scope = element("select", { name: "scope" },
+    element("option", { value: "individual" }, "This passkey only"),
+    element("option", { value: "full" }, "All managed passkeys"));
+  const rebuildDestinations = () => destination.replaceChildren(
+    state.me && state.me.id !== source.value ? element("option", { value: state.me.id }, "CEO master vault") : null,
+    ...state.employees.filter(e => e.state === 1 && e.id !== source.value)
       .map(e => element("option", { value: e.id }, e.username)));
+  source.addEventListener("change", rebuildDestinations);
+  rebuildDestinations();
   if (!destination.options.length) { show("No eligible active destination is available.", true); return; }
   const passwordField = field("Your current password", "currentPassword", "password");
-  const dialog = modal("Transfer native copy", `Prepare an authorized native Bitwarden copy of ${credential.accountLabel}. The source assignment remains in place; the destination must complete the normal Bitwarden export/import confirmation.`,
-    element("div", { class: "stack" }, element("label", {}, "From", source),
-      element("label", {}, "To", destination), passwordField),
+  const dialog = modal("Transfer native copy", `Copy ${credential.accountLabel} through the native Bitwarden vault while both accounts are unlocked. The source remains unchanged.`,
+    element("div", { class: "stack" }, element("label", {}, "From employee", source),
+      element("label", {}, "To", destination), element("label", {}, "Scope", scope), passwordField),
     [button("Transfer", () => {
       const currentPassword = passwordField.querySelector("input").value;
       if (!currentPassword) { passwordField.querySelector("input").focus(); return; }
       dialog.closeDialog(); task(async () => {
-        await api("/transfers", "POST", {
-          kind: "IndividualCopy", sourceMemberId: source.value, destinationMemberId: destination.value,
-          credentialIds: [credential.id], currentPassword });
-        await refresh(); }, "Native copy prepared. Complete the Bitwarden import on the destination.");
+        const fullVault = scope.value === "full";
+        const body = { kind: fullVault ? "FullVaultCopy" : "IndividualCopy", sourceMemberId: source.value,
+          destinationMemberId: destination.value, currentPassword };
+        if (!fullVault) body.credentialIds = [credential.id];
+        const prepared = await api("/transfers", "POST", body);
+        if (state.nativeCopyEnabled) {
+          const result = await executeNativeTransfer(prepared);
+          // Always refresh after native work so a partial failure is visible and retryable.
+          await refresh();
+          if (result.failed) throw new Error(`Native transfer is incomplete: ${result.completed}/${result.total} copies completed.`);
+        } else await refresh();
+      }, state.nativeCopyEnabled ? (scope.value === "full" ? "All managed passkeys copied in the connected Bitwarden vault." : "Native passkey copy completed in the connected Bitwarden vault.") :
+        "Native copy prepared. Complete the Bitwarden import on the destination.");
     }, "btn primary")]);
+}
+
+async function executeNativeTransfer(prepared) {
+  if (!prepared || typeof prepared.id !== "string" || !Array.isArray(prepared.items) || prepared.items.length === 0)
+    throw new Error("The transfer did not produce any eligible credential items.");
+  const pendingItems = prepared.items.filter(item => item.state !== 1 && item.state !== "Verified" && item.state !== 3 && item.state !== "Skipped");
+  let completed = prepared.items.length - pendingItems.length; let failed = 0;
+  for (const item of pendingItems) {
+    try {
+      const authorization = await api("/managed/transfers/authorize", "POST", {
+        transferId: prepared.id, credentialId: item.credentialId, destinationMemberId: item.destinationMemberId });
+      await requestNativeCopy(authorization); completed += 1;
+    } catch { failed += 1; }
+  }
+  return { completed, failed, total: prepared.items.length };
 }
 
 render();
 
 const portalRequests = new Map();
+const nativeCopyRequests = new Map();
 window.addEventListener("message", event => {
   if (event.source !== window || event.origin !== location.origin || event.data?.source !== "SPRE_EXTENSION") return;
   const message = event.data;
+  if (message.kind === "nativeCopyResult" && typeof message.requestId === "string") {
+    const pending = nativeCopyRequests.get(message.requestId);
+    if (!pending) return;
+    nativeCopyRequests.delete(message.requestId); clearTimeout(pending.timer);
+    if (message.error) pending.reject(new Error("The native Bitwarden copy was not completed."));
+    else pending.resolve(message.result);
+    return;
+  }
   if (message.kind === "connected") { show("Company extension connected. Keep this tab open for approvals."); return; }
   if (message.kind === "connection_error") { show("Extension connection failed. Check its company policy and verify this session with an approved authenticator.", true); return; }
   if (message.kind === "cancel" && typeof message.requestId === "string") { portalRequests.get(message.requestId)?.abort(); return; }
@@ -743,6 +821,14 @@ window.addEventListener("message", event => {
   void handlePortalRequest(message);
 });
 
+function requestNativeCopy(request) {
+  return new Promise((resolve, reject) => {
+    const requestId = crypto.randomUUID();
+    const timer = setTimeout(() => { nativeCopyRequests.delete(requestId); reject(new Error("The native Bitwarden copy timed out. Keep both vaults unlocked and try again.")); }, 120000);
+    nativeCopyRequests.set(requestId, { resolve, reject, timer });
+    window.postMessage({ source: "SPRE_PORTAL", kind: "nativeCopy", requestId, request }, location.origin);
+  });
+}
 async function handlePortalRequest(message) {
   let replied = false;
   const reply = payload => {

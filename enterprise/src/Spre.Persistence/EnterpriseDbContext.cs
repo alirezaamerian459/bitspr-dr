@@ -23,6 +23,8 @@ public sealed class EnterpriseDbContext(DbContextOptions<EnterpriseDbContext> op
     public DbSet<ExternalVaultCopyBindingRow> ExternalVaultCopyBindings => Set<ExternalVaultCopyBindingRow>();
     public DbSet<CredentialTransferRow> CredentialTransfers => Set<CredentialTransferRow>();
     public DbSet<CredentialTransferItemRow> CredentialTransferItems => Set<CredentialTransferItemRow>();
+    public DbSet<BitwardenAccountBindingRow> BitwardenAccountBindings => Set<BitwardenAccountBindingRow>();
+    public DbSet<NativeTransferAuthorizationRow> NativeTransferAuthorizations => Set<NativeTransferAuthorizationRow>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -218,6 +220,38 @@ public sealed class EnterpriseDbContext(DbContextOptions<EnterpriseDbContext> op
                 .HasPrincipalKey(x => new { x.OrganizationId, x.Id })
                 .OnDelete(DeleteBehavior.Restrict);
         });
+        model.Entity<BitwardenAccountBindingRow>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.BitwardenUserId).HasMaxLength(128).IsRequired();
+            e.Property(x => x.AccountEmail).HasMaxLength(320).IsRequired();
+            e.HasIndex(x => new { x.OrganizationId, x.MemberId }).IsUnique();
+            e.HasIndex(x => new { x.OrganizationId, x.BitwardenUserId }).IsUnique();
+            e.HasOne<MemberRow>().WithMany().HasForeignKey(x => new { x.OrganizationId, x.MemberId })
+                .HasPrincipalKey(x => new { x.OrganizationId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<NativeTransferAuthorizationRow>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.TokenHash).HasMaxLength(64).IsRequired();
+            e.Property(x => x.SourceBitwardenUserId).HasMaxLength(128).IsRequired();
+            e.Property(x => x.DestinationBitwardenUserId).HasMaxLength(128).IsRequired();
+            e.Property(x => x.SourceCipherId).HasMaxLength(128).IsRequired();
+            e.Property(x => x.ProviderCredentialId).HasMaxLength(512);
+            e.Property(x => x.RelyingPartyId).HasMaxLength(253).IsRequired();
+            e.Property(x => x.DestinationCollectionIdsJson).HasMaxLength(8192).IsRequired();
+            e.Property(x => x.DestinationCipherId).HasMaxLength(128);
+            e.Property(x => x.CopyOutcome).HasMaxLength(32);
+            e.Property(x => x.LastErrorCode).HasMaxLength(80);
+            e.HasIndex(x => x.TokenHash).IsUnique();
+            e.HasIndex(x => new { x.OrganizationId, x.CredentialId });
+            e.HasIndex(x => x.TransferId);
+            e.HasIndex(x => new { x.OrganizationId, x.TransferId, x.State });
+            e.HasOne<CredentialTransferRow>().WithMany().HasForeignKey(x => x.TransferId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<CredentialRow>().WithMany().HasForeignKey(x => new { x.OrganizationId, x.CredentialId })
+                .HasPrincipalKey(x => new { x.OrganizationId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
     }
 }
 
@@ -319,6 +353,56 @@ public sealed class CredentialTransferItemRow
     public Guid DestinationMemberId { get; set; }
     public int State { get; set; }
     public long? VerifiedAtUnixSeconds { get; set; }
+    public string? LastErrorCode { get; set; }
+}
+
+/// <summary>
+/// Explicit, administrator-reviewable mapping between an SPR member and one native Bitwarden
+/// account. Only opaque account identity and display metadata are stored; no password, key or
+/// unlocked session is stored.
+/// </summary>
+public sealed class BitwardenAccountBindingRow
+{
+    public Guid Id { get; set; }
+    public Guid OrganizationId { get; set; }
+    public Guid MemberId { get; set; }
+    public required string BitwardenUserId { get; set; }
+    public required string AccountEmail { get; set; }
+    public int State { get; set; }
+    public long CreatedAtUnixSeconds { get; set; }
+    public long LastSeenAtUnixSeconds { get; set; }
+    public Guid? ApprovedByMemberId { get; set; }
+    public long? ApprovedAtUnixSeconds { get; set; }
+    public long? RevokedAtUnixSeconds { get; set; }
+}
+
+/// <summary>
+/// Hashed, one-time authorization for a native client-side credential copy. The bearer token is
+/// returned only to the already authorized extension and is never stored in plaintext.
+/// </summary>
+public sealed class NativeTransferAuthorizationRow
+{
+    public Guid Id { get; set; }
+    public Guid OrganizationId { get; set; }
+    public Guid TransferId { get; set; }
+    public Guid CredentialId { get; set; }
+    public Guid SourceMemberId { get; set; }
+    public Guid DestinationMemberId { get; set; }
+    public required string SourceBitwardenUserId { get; set; }
+    public required string DestinationBitwardenUserId { get; set; }
+    public required string SourceCipherId { get; set; }
+    public string? ProviderCredentialId { get; set; }
+    public required string RelyingPartyId { get; set; }
+    public string? DestinationOrganizationId { get; set; }
+    public required string DestinationCollectionIdsJson { get; set; }
+    public string? DestinationCipherId { get; set; }
+    public string? CopyOutcome { get; set; }
+    public required string TokenHash { get; set; }
+    public int State { get; set; }
+    public long IssuedAtUnixSeconds { get; set; }
+    public long ExpiresAtUnixSeconds { get; set; }
+    public long? ConsumedAtUnixSeconds { get; set; }
+    public long? CompletedAtUnixSeconds { get; set; }
     public string? LastErrorCode { get; set; }
 }
 
